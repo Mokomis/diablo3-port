@@ -139,7 +139,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
             finish(); return;
         }
         current = new WeakReference<>(this);
-        if (D3) updates = new UpdateNotice(new Updates());   // [D3] from DOOM 2.41: started at the first frames (onFrameStats "first frames presented")
+        if (D3 && !ODIN) updates = new UpdateNotice(new Updates());   // [D3] from DOOM 2.41: started at the first frames (onFrameStats "first frames presented")
         if (DOOM) checkLastRun();   // [DOOM] crash report of the last run, before anything of this one is written
         displays = getSystemService(DisplayManager.class);
         if (displays != null) displays.registerDisplayListener(this, null);
@@ -872,7 +872,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     // dialog reopens in it). Options and how they reach the game:
     //   next launch (SharedPreferences "doom_graphics" -> environment before the library loads, applyDoomSettings; dm/env still wins):
     //     game language (DM_LANG -> hle_oe.c GetDesiredLanguage), resolution = Switch mode (DM_OPMODE 1 docked 1600x900 / 0 handheld
-    //     720p; the labels show the size for the picked picture shape, widescreen W x 900 / W*4/5 x 720: d3RenderSize), frame rate limit (DM_PRESENT_MAX_HZ 30 / 60 -> hle_nvn.c), sharpening (DM_GFX_SHARPEN -> RCAS in vulkan_present.cpp),
+    //     720p; the labels show the size for the picked picture shape, widescreen W x 900 / W*4/5 x 720: d3RenderSize), frame rate limit (DM_PRESENT_MAX_HZ 30 / 60 / 120 -> hle_nvn.c), sharpening (DM_GFX_SHARPEN -> RCAS in vulkan_present.cpp),
     //     Vulkan driver (DM_VK_DRIVER -> vk_driver.c), vibration (DM_RUMBLE), native screen resolution (experimental, DM_D3_HEIGHT=native -> hle_d3.c);
     //   live and at the next launch: upscale off / auto (DM_GFX_UPSCALE, nativeSetUpscale -> vulkan_present.cpp), anisotropic filtering x4
     //     (DM_GFX_ANISO, nativeSetAniso -> xbg_game.cpp), CPU cores (DM_CPU_CORES, nativeCpuCores), game dynamic resolution (DM_D3_DRS,
@@ -882,7 +882,9 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     //     control layout ("d3_layout" touch / gamepad, on pick), skill icons on the buttons ("d3_icons", hle_d3_icons.c via nativeD3Icons), layout opacity / size ("d3_opacity" / "d3_scale" %, live sliders),
     //     touch walking hero height / depth correction ("d3_hero_y" / "d3_depth" %, live), menu swipes ("d3_menu_swipe" stick / d-pad);
     //     "Edit control positions" saves the dialog and puts the pad in its edit mode (positions "d3_pos_<layout>_<group>").
-    static final int[] D3_FPS_LIMITS = {30, 60};   // above 60 is not offered: D3 runs its frames at 60 like on the Switch (present interval 1)
+    // The Odin test package uses separate preferences and saves. Leave upstream builds at 30/60.
+    static final boolean ODIN = "org.diablo3.odin".equals(BuildConfig.APPLICATION_ID);
+    static final int[] D3_FPS_LIMITS = ODIN ? new int[] {30, 60, 120} : new int[] {30, 60};
     static final String[] D3_LANG_CODES = {"", "ru", "en-US", "en-GB"};
     static final String[] D3_LANG_LABELS = {null /* d3_system */, "Русский", "English (US)", "English (UK)"};   // game languages keep their own names
     static final String[] D3_UI_LANGS = {"", "ru", "en", "zh"};
@@ -890,7 +892,11 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     static final int[] D3_SHARPEN_LABELS = {R.string.d3_off, R.string.d3_low, R.string.d3_medium, R.string.d3_high};   // SHARPEN_STOPS
     static final int[] D3_DZ_LABELS = {R.string.d3_dz_none, R.string.d3_dz_small, R.string.d3_dz_medium, R.string.d3_dz_large};   // DEADZONES
     static final int[] D3_GEAR_LABELS = {R.string.d3_gear_normal, R.string.d3_gear_faded};   // DoomPadView.GEAR_*
-    private int d3FpsLimit() { return doomPrefs().getInt("fps_limit", 60) == 30 ? 30 : 60; }
+    private int d3FpsLimit() {
+        int cap = doomPrefs().getInt("fps_limit", ODIN ? 120 : 60);
+        for (int v : D3_FPS_LIMITS) if (cap == v) return cap;
+        return 60;
+    }
     static final String[] D3_CPU_MODES = {"auto", "big", "all"};   // [cpu-place] DM_CPU_CORES; pref "cpu_cores" = the index
     static final int[] D3_CPU_LABELS = {R.string.d3_cpu_auto, R.string.d3_cpu_big, R.string.d3_cpu_all};
     private int d3CpuCores() { return Math.max(0, Math.min(D3_CPU_MODES.length - 1, doomPrefs().getInt("cpu_cores", 0))); }
@@ -1014,7 +1020,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
             for (int i = 0; i < limLabels.length; i++) { limLabels[i] = String.valueOf(D3_FPS_LIMITS[i]); if (D3_FPS_LIMITS[i] == d3FpsLimit()) limAt = i; }
             RadioGroup fpsLim = radios(box, limLabels, 8500, limAt, true);
             final int fpsWas = d3FpsLimit();
-            note(box, ui.getString(R.string.d3_fps_note));
+            note(box, ui.getString(ODIN ? R.string.odin_fps_note : R.string.d3_fps_note));
             // [cpu-place] Which cores the game's threads may use (issue #23: some phones are faster with one, some with another); live
             heading(box, when(ui, R.string.d3_cpu_cores, true));
             RadioGroup cpuG = radios(box, texts(ui, D3_CPU_LABELS), 9500, d3CpuCores(), false);

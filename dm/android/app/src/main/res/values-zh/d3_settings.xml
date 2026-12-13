@@ -29,6 +29,7 @@
     <string name="d3_medium">中</string>
     <string name="d3_high">高</string>
     <string name="d3_fps_limit">帧率上限</string>
+    <string name="odin_fps_note">120 帧为实验选项。如出现画面抖动或游戏速度异常，请切换到 60 帧。保存后立即生效。</string>
     <string name="d3_fps_note">30 帧更省电、发热更少。游戏本身以 60 帧运行（与 Switch 相同），因此不提供更高的上限。</string>
     <string name="d3_native_res">屏幕原生分辨率（实验性，适合高性能设备）</string>
     <string name="d3_native_res_note">游戏以屏幕自身的分辨率渲染（例如在 20:9 手机上用 2400×1080 代替 2000×900；上方显示的尺寸会随之变化）。画面清晰得多，但 GPU 负载约增加 40%（1440p 屏幕上更多）：帧率更低、发热更大。可能并非所有设备都支持；如果游戏运行异常，请关闭此项。</string>

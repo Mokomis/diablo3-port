@@ -29,6 +29,7 @@
     <string name="d3_medium">Medium</string>
     <string name="d3_high">High</string>
     <string name="d3_fps_limit">Frame rate limit</string>
+    <string name="odin_fps_note">120 FPS is experimental. Switch to 60 if movement looks uneven or game timing changes. Save to apply immediately.</string>
     <string name="d3_fps_note">30 saves battery and heat. The game itself runs at 60 (as on the Switch); higher limits are not offered.</string>
     <string name="d3_native_res">Native screen resolution (experimental, for powerful devices)</string>
     <string name="d3_native_res_note">The game renders at your screen\'s own resolution (e.g. 2400×1080 instead of 2000×900 on a 20:9 phone; the sizes above show it). Much sharper, but about 40 % more GPU work (more on 1440p screens): lower fps, more heat. May not work on every device; if the game misbehaves, turn it off.</string>
