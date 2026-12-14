@@ -15,7 +15,10 @@ JAVA = Path(os.environ['JAVA_HOME'])/'bin'
 PKG = 'org.diablo3.odin'
 JAVA_PKG = 'com.xiaoboluo.d2r'
 BASE = RUNTIME / 'Diablo3-Mobile-v0.2.27-arm64.apk'
-OUT = ROOT / 'artifacts/D3-Odin-0.2.27-r1.apk'
+REVISION = 2
+VERSION_CODE = 10022700 + REVISION
+VERSION_NAME = f'0.2.27-odin.{REVISION}'
+OUT = ROOT / f'artifacts/D3-Odin-0.2.27-r{REVISION}.apk'
 EXPECTED = '9cd72891ee1420f9c64b5055dcda34667a5fc8e30daf9de876bcc9ee2e4fc7dc'
 
 def run(*args):
@@ -39,14 +42,14 @@ def build(d):
     run(BT/'aapt2','compile','--legacy','--dir',res,'-o',d/'res.zip')
     apk=d/'unsigned.apk'
     run(BT/'aapt2','link','-I',JAR,'--manifest',manifest,'--java',gen,'--custom-package',JAVA_PKG,
-        '--version-code',10022701,'--version-name','0.2.27-odin.1','--min-sdk-version',31,
+        '--version-code',VERSION_CODE,'--version-name',VERSION_NAME,'--min-sdk-version',31,
         '--target-sdk-version',36,'-o',apk,d/'res.zip')
     product=(ROOT/'dm/PRODUCT').read_text().splitlines()[0]
     (gen/'BuildConfig.java').write_text(f"""package {JAVA_PKG};
 public final class BuildConfig {{
     public static final boolean DEBUG=false;
-    public static final String APPLICATION_ID="{PKG}", DM_GAME="d3", DM_PRODUCT="{product}", VERSION_NAME="0.2.27-odin.1";
-    public static final int VERSION_CODE=10022701;
+    public static final String APPLICATION_ID="{PKG}", DM_GAME="d3", DM_PRODUCT="{product}", VERSION_NAME="{VERSION_NAME}";
+    public static final int VERSION_CODE={VERSION_CODE};
 }}
 """)
     classes=d/'classes'

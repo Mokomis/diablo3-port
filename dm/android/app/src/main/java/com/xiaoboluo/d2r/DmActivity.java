@@ -476,6 +476,23 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
 
     private SharedPreferences doomPrefs() { return getSharedPreferences("doom_graphics", MODE_PRIVATE); }
 
+    // One-time migration for the 1080p Odin build. Respect later changes in the gear menu.
+    private void applyOdinProfile(SharedPreferences prefs) {
+        if (!ODIN || prefs.getBoolean("odin_native_120_r2", false)) return;
+        int[] display = screenSize();
+        if (display[0] != 1920 || display[1] != 1080) return;
+        SharedPreferences.Editor mode = prefs.edit()
+                .putBoolean("handheld", false)
+                .putBoolean("d3_native_res", true)
+                .putBoolean("d3_drs", false)
+                .putInt("d3_upscale", 0)
+                .putInt("fps_limit", 120);
+        // Only the forced 4:3 mode conflicts with full-panel rendering on this screen.
+        if (prefs.getInt("aspect", 0) == 3) mode.putInt("aspect", 0);
+        mode.putBoolean("odin_native_120_r2", true).apply();
+        crumb("D3 Odin r2: selected 1920x1080, 120 FPS, fixed resolution");
+    }
+
     private void applyDoomSettings() {
         SharedPreferences p = doomPrefs();
         try {
@@ -484,6 +501,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
                 startedAspect = p.getInt("aspect", ASPECT_DEFAULT);
                 if (startedAspect == 2) Os.setenv("DM_XC2_WIDE", "1", true); else Os.unsetenv("DM_XC2_WIDE");
             } else if (D3) {   // [D3] the DOOM cvars (rs_enable / rs_forceFraction*) do not apply
+                applyOdinProfile(p);
                 Os.unsetenv("DM_DOOM_DRS"); Os.unsetenv("DM_DOOM_RES");
                 // Frame rate limit (hle_nvn.c present_cap_hz): the largest integer fraction of the refresh rate not above it
                 Os.setenv("DM_PRESENT_MAX_HZ", String.valueOf(d3FpsLimit()), true);
