@@ -1007,6 +1007,9 @@ JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeSetD3Drs(JNIEnv *
 // [D3] Gear "Camera zoom-out" 100..140 % (hle_d3_zoom.c, issue #31), live while the slider moves; the next start reads DM_D3_ZOOM
 void dm_d3_zoom_set(int pct);
 JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeSetD3Zoom(JNIEnv *env, jclass cls, jint pct) { (void)env; (void)cls; dm_d3_zoom_set((int)pct); }
+// [D3] Auto-cast skills (hle_d3_ui.c), live while playing
+void dm_d3_set_autocast(uint32_t mask, int interval_ms) __attribute__((weak));
+JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeSetAutoCast(JNIEnv *env, jclass cls, jint mask, jint intervalMs) { (void)env; (void)cls; if (dm_d3_set_autocast) dm_d3_set_autocast((uint32_t)mask, (int)intervalMs); }
 // [D3] On-device 2x AI HD texture pack builder (d3_hdtex.c + d3_hdtex_vk.cpp)
 #include "../host/d3_hdtex.h"
 JNIEXPORT jint JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeHdTexStart(JNIEnv *env, jclass cls, jstring romfs, jstring weights, jint preset) {

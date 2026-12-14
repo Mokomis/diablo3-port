@@ -1346,15 +1346,54 @@ static void dump(uint64_t mgr) {
     LOG("[d3ui] dump: %d controls (%d visible) -> %s, raw %s; focus %016llx %s, menu open %d", n, nv, p, praw, (unsigned long long)focus, name_of(focus), open);
 }
 
+// Auto-cast skills (NSD3Recomp PR #365 / #398, own C implementation): pulses selected skills at configured interval while in gameplay.
+static _Atomic uint32_t g_ac_mask = 0;
+static _Atomic int g_ac_interval_ms = 1000;
+static _Atomic int g_ac_inited = 0;
+void dm_d3_set_autocast(uint32_t mask, int interval_ms);
+void dm_d3_set_autocast(uint32_t mask, int interval_ms) {
+    if (interval_ms < 250) interval_ms = 250;
+    if (interval_ms > 30000) interval_ms = 30000;
+    atomic_store_explicit(&g_ac_mask, mask & 0x3fu, memory_order_relaxed);
+    atomic_store_explicit(&g_ac_interval_ms, interval_ms, memory_order_relaxed);
+    atomic_store_explicit(&g_ac_inited, 1, memory_order_release);
+    LOG("[d3ac] auto-cast mask=%#x interval=%d ms", mask & 0x3fu, interval_ms);
+}
+static void d3_autocast_pump(uint64_t *buttons, int paused) {
+    if (!atomic_load_explicit(&g_ac_inited, memory_order_acquire)) {
+        const char *em = getenv("DM_D3_AUTOCAST_MASK");
+        const char *ei = getenv("DM_D3_AUTOCAST_MS");
+        uint32_t m = em && *em ? (uint32_t)atoi(em) & 0x3fu : 0u;
+        int iv = ei && *ei ? atoi(ei) : 1000;
+        if (iv < 250) iv = 250;
+        if (iv > 30000) iv = 30000;
+        atomic_store_explicit(&g_ac_mask, m, memory_order_relaxed);
+        atomic_store_explicit(&g_ac_interval_ms, iv, memory_order_relaxed);
+        atomic_store_explicit(&g_ac_inited, 1, memory_order_release);
+        if (m) LOG("[d3ac] auto-cast startup mask=%#x interval=%d ms", m, iv);
+    }
+    uint32_t mask = atomic_load_explicit(&g_ac_mask, memory_order_relaxed);
+    static uint64_t t0_ms = 0;
+    if (!mask || paused || !buttons) { t0_ms = 0; return; }
+    uint64_t now_ms = now_ns() / 1000000ull;
+    if (!t0_ms) t0_ms = now_ms;
+    uint64_t iv = (uint64_t)atomic_load_explicit(&g_ac_interval_ms, memory_order_relaxed);
+    static const uint64_t k_btn[6] = { DM_BTN_A, DM_BTN_B, DM_BTN_X, DM_BTN_Y, DM_BTN_R, DM_BTN_ZR };
+    uint64_t el = now_ms - t0_ms;
+    for (int s = 0; s < 6; s++) {
+        if (!(mask & (1u << s))) continue;
+        uint64_t stagger = (uint64_t)s * 90ull;
+        if (el >= stagger && ((el - stagger) % iv) < 60ull) *buttons |= k_btn[s];
+    }
+}
+
 // ---- per poll (hle_hid.c fill(), after the front end's buttons: the game's main thread, main 0x40810 -> 0x2b4230 -> 0xf84b0 -> 0xf7310).
-// The pad buttons are not touched (the argument stays for the call site).
 void dm_d3_ui_pump(uint64_t *buttons);
 void dm_d3_ui_pump(uint64_t *buttons) {
-    (void)buttons;
     if (g_ok < 0) setup();
     if (g_ok <= 0) return;
     uint64_t mgr = ui_mgr();
-    if (!mgr) { atomic_store_explicit(&g_menu_open, 0, memory_order_release); return; }
+    if (!mgr) { atomic_store_explicit(&g_menu_open, 0, memory_order_release); d3_autocast_pump(buttons, 1); return; }
     // calls into the game (0x4c7df0 reads the game thread's TLS) only from the thread that polls the pads for the game's main loop
     if (!g_tid) {
         g_tid = (int)gettid(); LOG("[d3ui] UI manager up, game thread tid %d", g_tid);
@@ -1373,6 +1412,7 @@ void dm_d3_ui_pump(uint64_t *buttons) {
     else if ((int)gettid() != g_tid) { static int said; if (!said++) LOG("【红】[d3ui] npad poll from another thread (tid %d, game %d): ignored", (int)gettid(), g_tid); return; }
     int why, open = menu_open_now(mgr, &why);
     atomic_store_explicit(&g_menu_open, open, memory_order_release);
+    d3_autocast_pump(buttons, open);
     { static int was = -1; if (open != was && (g_dump_mode || g_tap_mode)) LOG("[d3ui] menu %s (%s)", open ? "open" : "closed",
           why == 1 ? "front end" : why == 2 ? "console screen group" : why == 3 ? "focus" : why == 4 ? "modal" : why == 5 ? "inventory screen" : why == 6 ? "button legend" : "gameplay"); was = open; }
     if (g_tap_mode && atomic_exchange_explicit(&g_tap_pending, 0, memory_order_acquire)) {

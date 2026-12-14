@@ -224,4 +224,8 @@
     <string name="d3_pad_layout_switch">Как на Switch (нижняя = B)</string>
     <string name="d3_pad_layout_letter">По буквам (Xbox: A = A)</string>
     <string name="d3_pad_layout_note">Какая кнопка геймпада считается в игре кнопкой A. Как на Switch: по расположению, нижняя кнопка = B, правая = A (на геймпаде Xbox игровая A — это клавиша B). По буквам: кнопка с надписью A = A, с надписью X = X. Меню паузы тоже следует этому выбору.</string>
+    <string name="d3_dmg_mult">Множитель урона (по монстрам)</string>
+    <string name="d3_autocast_title">Авто-каст умений</string>
+    <string name="d3_autocast_interval">Интервал авто-каста</string>
+    <string name="d3_autocast_note">Автоматически нажимает отмеченные кнопки умений в бою, чтобы баффы по откату работали без лишних нажатий. Ставится на паузу в меню и при загрузке.</string>
 </resources>

@@ -682,6 +682,118 @@ static ssize_t data_pread_inner(int fd, void *buf, size_t n, off_t off) {   // �
     }
     return (ssize_t)done;
 }
+
+// 64 MB LRU cache for small read-only game files (<= 512 KB, excluding .cpk / .resources / saves).
+// Cuts header+chunk repeat syscalls when loading UI, SNO, and zone definitions (DM_FS_CACHE=0 disables).
+enum { FSC_MAX_FILE = 512 * 1024, FSC_MAX_BYTES = 64 * 1024 * 1024, FSC_BUCKETS = 256 };
+typedef struct fsc_ent {
+    char *path;
+    uint8_t *data;
+    size_t size;
+    int refs;
+    struct fsc_ent *hnext, *prev, *next;
+} fsc_ent_t;
+static pthread_mutex_t g_fsc_lock = PTHREAD_MUTEX_INITIALIZER;
+static fsc_ent_t *g_fsc_tab[FSC_BUCKETS], *g_fsc_head, *g_fsc_tail, *g_fsc_fd[4096];
+static size_t g_fsc_bytes = 0;
+static int g_fsc_enabled = -1, g_fsc_logged = 0;
+
+static unsigned fsc_hash(const char *s) {
+    uint64_t h = 1469598103934665603ull;
+    for (; *s; s++) h = (h ^ (uint8_t)*s) * 1099511628211ull;
+    return (unsigned)(h & (FSC_BUCKETS - 1));
+}
+static int fsc_ends_arc(const char *p) {
+    size_t n = strlen(p);
+    return (n > 4 && !strcasecmp(p + n - 4, ".cpk")) || (n > 10 && !strcasecmp(p + n - 10, ".resources"));
+}
+static void fsc_lru_move_head(fsc_ent_t *e) {
+    if (e == g_fsc_head) return;
+    if (e->prev) e->prev->next = e->next; else if (g_fsc_head == e) g_fsc_head = e->next;
+    if (e->next) e->next->prev = e->prev; else if (g_fsc_tail == e) g_fsc_tail = e->prev;
+    e->prev = NULL; e->next = g_fsc_head;
+    if (g_fsc_head) g_fsc_head->prev = e;
+    g_fsc_head = e;
+    if (!g_fsc_tail) g_fsc_tail = e;
+}
+static void fsc_evict(void) {
+    fsc_ent_t *cur = g_fsc_tail;
+    while (g_fsc_bytes > FSC_MAX_BYTES && cur) {
+        fsc_ent_t *prev = cur->prev;
+        if (cur->refs == 0) {
+            if (cur->prev) cur->prev->next = cur->next; else g_fsc_head = cur->next;
+            if (cur->next) cur->next->prev = cur->prev; else g_fsc_tail = cur->prev;
+            unsigned b = fsc_hash(cur->path);
+            for (fsc_ent_t **pp = &g_fsc_tab[b]; *pp; pp = &(*pp)->hnext) {
+                if (*pp == cur) { *pp = cur->hnext; break; }
+            }
+            g_fsc_bytes -= cur->size;
+            free(cur->path); free(cur->data); free(cur);
+        }
+        cur = prev;
+    }
+}
+static void fsc_attach(int fd, const char *hp, int mode, int is_save, off_t sz) {
+    if (g_fsc_enabled < 0) { const char *e = getenv("DM_FS_CACHE"); g_fsc_enabled = !(e && !strcmp(e, "0")); }
+    if (!g_fsc_enabled || fd < 0 || fd >= 4096 || (mode & (MODE_WRITE | MODE_APPEND)) || is_save ||
+        g_hm[fd] || sz <= 0 || sz > FSC_MAX_FILE || fsc_ends_arc(hp)) return;
+    unsigned b = fsc_hash(hp);
+    pthread_mutex_lock(&g_fsc_lock);
+    for (fsc_ent_t *e = g_fsc_tab[b]; e; e = e->hnext) {
+        if (!strcmp(e->path, hp)) {
+            fsc_lru_move_head(e);
+            e->refs++;
+            g_fsc_fd[fd] = e;
+            pthread_mutex_unlock(&g_fsc_lock);
+            return;
+        }
+    }
+    pthread_mutex_unlock(&g_fsc_lock);
+    size_t want = (size_t)sz, got = 0;
+    uint8_t *buf = malloc(want);
+    if (!buf) return;
+    while (got < want) {
+        ssize_t r = dm_data_pread(fd, buf + got, want - got, (off_t)got);
+        if (r < 0) { if (errno == EINTR) continue; free(buf); return; }
+        if (r == 0) break;
+        got += (size_t)r;
+    }
+    if (got != want) { free(buf); return; }
+    fsc_ent_t *ne = calloc(1, sizeof *ne);
+    char *cp = strdup(hp);
+    if (!ne || !cp) { free(ne); free(cp); free(buf); return; }
+    ne->path = cp; ne->data = buf; ne->size = want;
+    pthread_mutex_lock(&g_fsc_lock);
+    for (fsc_ent_t *e = g_fsc_tab[b]; e; e = e->hnext) {
+        if (!strcmp(e->path, hp)) {
+            fsc_lru_move_head(e);
+            e->refs++;
+            g_fsc_fd[fd] = e;
+            pthread_mutex_unlock(&g_fsc_lock);
+            free(cp); free(buf); free(ne);
+            return;
+        }
+    }
+    ne->hnext = g_fsc_tab[b]; g_fsc_tab[b] = ne;
+    ne->next = g_fsc_head;
+    if (g_fsc_head) g_fsc_head->prev = ne;
+    g_fsc_head = ne;
+    if (!g_fsc_tail) g_fsc_tail = ne;
+    ne->refs = 1;
+    g_fsc_bytes += want;
+    g_fsc_fd[fd] = ne;
+    if (g_fsc_bytes > FSC_MAX_BYTES) fsc_evict();
+    if (!g_fsc_logged) { g_fsc_logged = 1; LOG("[fs] 64 MB small-file read cache active (DM_FS_CACHE=0 disables)"); }
+    pthread_mutex_unlock(&g_fsc_lock);
+}
+static void fsc_detach(int fd) {
+    if (fd < 0 || fd >= 4096) return;
+    pthread_mutex_lock(&g_fsc_lock);
+    fsc_ent_t *e = g_fsc_fd[fd];
+    if (e) { e->refs--; g_fsc_fd[fd] = NULL; }
+    pthread_mutex_unlock(&g_fsc_lock);
+}
+
 HLE_FORCE("_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci", "fsp-srv → open(2)", Result, h_fs_OpenFile, uint64_t *out, const char *path, int mode) {
     HP(path);
     if (mode & (MODE_WRITE | MODE_APPEND)) RW();
@@ -694,6 +806,7 @@ HLE_FORCE("_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci", "fsp-srv → open(2)", Re
     g_hm[fd] = NULL; if (!(mode & (MODE_WRITE | MODE_APPEND))) dm_data_note_fd(fd, hp);
     { const char *c = strchr(path, ':'); size_t ln = c ? (size_t)(c - path) : 0; g_fsave[fd] = 0;
       for (int i = 0; c && i < g_nmnt; i++) if (strlen(g_mnt[i].name) == ln && !strncmp(g_mnt[i].name, path, ln)) g_fsave[fd] = g_mnt[i].commit[0] != 0; }
+    fsc_attach(fd, hp, mode, g_fsave[fd], st.st_size);
     fslog_init();
     if (g_fslog && fd < 4096) { pthread_mutex_lock(&g_fslog_lock); free(g_fdpath[fd]); g_fdpath[fd] = strdup(path); pthread_mutex_unlock(&g_fslog_lock); }
     if (g_flag.fs) LOG("fs open [%.2fs] %s mode=%d → fd %d", (now_ns() - g_t0_ns) / 1e9, path, mode, fd);
@@ -731,6 +844,18 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
         *out = 0; return RES_FAIL; }
     size_t got = 0; uint64_t t0 = g_flag.bootprof ? now_ns() : 0;
     dm_guest_write_prepare(buf, sz);   // 目标可能是图形层写保护的贴图池页：内核写只读页返回 EFAULT 而不缺页，先解保护并标脏 | The destination may be a texture pool page write-protected by the graphics layer: a kernel write to a read-only page returns EFAULT instead of page-faulting, so unprotect and mark dirty first
+    if ((int)h >= 0 && (int)h < 4096) {
+        pthread_mutex_lock(&g_fsc_lock);
+        fsc_ent_t *e = g_fsc_fd[(int)h];
+        if (e) {
+            size_t avail = (uint64_t)off < e->size ? e->size - (size_t)off : 0;
+            got = sz < avail ? sz : avail;
+            if (got) memcpy(buf, e->data + (size_t)off, got);
+            pthread_mutex_unlock(&g_fsc_lock);
+            goto fs_read_done;
+        }
+        pthread_mutex_unlock(&g_fsc_lock);
+    }
 #ifdef DM_GAME_DOOM
     int reprep = 0;
 #endif
@@ -749,6 +874,7 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
         if (r == 0) break;
         got += r;
     }
+fs_read_done:
     *out = got;
     if (g_flag.bootprof) dm_prof_add(PROF_FS_READ, now_ns() - t0, got);
     if (g_fslog) { pthread_mutex_lock(&g_fslog_lock);
@@ -813,6 +939,7 @@ HLE_FORCE("_ZN2nn2fs9CloseFileENS0_10FileHandleE", "fsp-srv → close(2)", void,
     if (!h) return;  g_fmode[(int)h & 0xffff] = 0; g_fsave[(int)h & 0xffff] = 0;
     int d2s = g_fd2s[(int)h & 0xffff]; g_fd2s[(int)h & 0xffff] = 0;
     if ((int)h >= 0 && (int)h < 4096 && g_hm[(int)h]) { holemap *m = g_hm[(int)h]; g_hm[(int)h] = NULL; free(m->log); free(m->len); free(m->phys); free(m); }
+    fsc_detach((int)h);
     close((int)h); if (d2s) atomic_store(&g_d2s_wseq, dm_seq_next()); }   // 先关再取号：取号时内容已落到文件 | Close first, then take the number: by then the content is in the file
 HLE_FORCE("_ZN2nn2fs15GetFileOpenModeENS0_10FileHandleE", "fsp-srv；打开方式由宿主记录", int, h_fs_GetFileOpenMode, uint64_t h) { return g_fmode[(int)h & 0xffff]; }
 

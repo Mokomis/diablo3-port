@@ -115,6 +115,7 @@ enum {
     F_ATTRSETI   = 0x46fc00,   // c void ACD_AttributesSetInt(ACD *, FastAttribKey, int)                                               0x46fb90 +0x70
     F_ATTRSETF   = 0x46fb80,   // c void ACD_AttributesSetFloat(ACD *, FastAttribKey, float)                                           0x46fb10 +0x70
     O_APPGLOBALS = 0x1905610, GOT_APPGLOBALS = 0x114a840,   // AppGlobals: +0x40 / +0x44 / +0x48 dwDebugFlags / 2 / 3
+    F_ACD_PLAYER_TEAM = 0x477ed0, O_DMG_SITE = 0x97f670,   // PowerAPI_DoPayload damage scaling (Diablo3Recomp #58)
     // Challenge Rift (see "Challenge Rift offline" below)
     F_PUBFILE    = 0x066b10,   // h void StorageGetPublisherFile(int user, const char *name, callback **)                              0x066b10 +0
     F_PUBFILE_DONE = 0x070850, // c the storage layer's "file arrived" entry (callback **, StorageResult *, {blz::string *, ctrl *} *)  (not in d3hack)
@@ -213,6 +214,60 @@ static int g_xv_sb, g_xv_cr;      // XVars checked and ours to set: season / buf
 static int g_god, g_dbgflags, g_rank;   // hooks' settings (g_rank: 0 off, 1 ancient, 2 primal)
 static int g_deny;                      // legendary drops: 1 no primal, 2 no ancient (and so no primal)
 static float g_move = 1, g_atk = 1;
+static int g_dmg = 1;
+extern void d3_damage_tramp(void) __attribute__((weak));
+static const uint32_t k_dmg_orig = 0x39466808u;   // ldrb w8, [x0, #0x19a]
+typedef uint32_t (*acd_team_fn_t)(uint64_t acd);
+void d3_mods_damage(uint64_t target_acd, float *dmg);
+void d3_mods_damage(uint64_t target_acd, float *dmg) {
+    if (g_dmg <= 1 || !target_acd || !dmg || !g_m) return;
+    uint32_t mine = ((acd_team_fn_t)(void *)(g_m->base + F_ACD_PLAYER_TEAM))(target_acd) & 1u;
+    if (!mine) {
+        float mult = (float)g_dmg;
+        for (int i = 0; i < 7; i++) dmg[i] *= mult;
+    }
+}
+static int poke(uint32_t off, const uint32_t *w, int n);
+static int install_damage_mult(int dmg) {
+    if (dmg <= 1 || !d3_damage_tramp || !g_m) return 0;
+    if (g_m->text_end < O_DMG_SITE + 4 || g_m->text_end < F_ACD_PLAYER_TEAM + 4 ||
+        *(const uint32_t *)(g_m->base + O_DMG_SITE) != k_dmg_orig) {
+        LOG("【红】[d3mods] damage multiplier: main+%#x differs (not D3 update 2.7.7): off", O_DMG_SITE);
+        return 0;
+    }
+    long pg_raw = sysconf(_SC_PAGESIZE);
+    size_t pg_sz = pg_raw > 0 ? (size_t)pg_raw : 0x4000u;
+    if (pg_sz < 0x4000u) pg_sz = 0x4000u;
+    uintptr_t site = (uintptr_t)(g_m->base + O_DMG_SITE);
+    uintptr_t mod_end = ((uintptr_t)(g_m->base + g_m->size) + pg_sz - 1) & ~(pg_sz - 1);
+    uintptr_t mod_beg = (uintptr_t)g_m->base & ~(pg_sz - 1);
+    uint32_t *stub = NULL;
+    static const int64_t k_offs[] = {0, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024};
+    for (int side = 0; side < 2 && !stub; side++) {
+        for (unsigned i = 0; i < sizeof k_offs / sizeof *k_offs && !stub; i++) {
+            uintptr_t cand = side == 0 ? mod_end + (uintptr_t)k_offs[i] * pg_sz
+                                       : mod_beg - (uintptr_t)(k_offs[i] + 1) * pg_sz;
+            void *p = mmap((void *)cand, pg_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (p == MAP_FAILED) continue;
+            if (llabs((long long)((uintptr_t)p - site)) < 0x7f00000ll) stub = (uint32_t *)p;
+            else munmap(p, pg_sz);
+        }
+    }
+    if (!stub) { LOG("【红】[d3mods] damage multiplier: no near-range stub page found: off"); return 0; }
+    uint64_t dst = (uint64_t)(uintptr_t)d3_damage_tramp;
+    stub[0] = 0x58000050u;   // ldr x16, #8
+    stub[1] = 0xd61f0200u;   // br x16
+    stub[2] = (uint32_t)dst;
+    stub[3] = (uint32_t)(dst >> 32);
+    if (mprotect(stub, pg_sz, PROT_READ | PROT_EXEC)) die("[d3mods] dmg stub mprotect RX");
+    __builtin___clear_cache((char *)stub, (char *)(stub + 4));
+    int64_t delta = (int64_t)((uintptr_t)stub - site);
+    uint32_t bl_w = 0x94000000u | (((uint32_t)(delta >> 2)) & 0x03ffffffu);
+    if (poke(O_DMG_SITE, &bl_w, 1)) { LOG("【红】[d3mods] damage multiplier: poke failed: off"); return 0; }
+    g_dmg = dmg;
+    LOG("[d3mods] damage multiplier x%d installed (main+%#x -> stub %p)", dmg, O_DMG_SITE, (void *)stub);
+    return 1;
+}
 
 static int has_key(const char *list, const char *key) {   // comma separated, case-sensitive keys
     size_t n = strlen(key);
@@ -620,9 +675,13 @@ void dm_d3_mods_install(void) {
     const char *ecr = getenv("DM_D3_CHALLENGE");
     int challenge = ecr && *ecr && strcmp(ecr, "0");
     float move = env_mult("DM_D3_SPEED"), atk = env_mult("DM_D3_ATKSPEED");
+    const char *ed = getenv("DM_D3_DMG");
+    int dmg = ed && *ed ? atoi(ed) : 1;
+    if (dmg < 1) dmg = 1;
+    if (dmg > 10000) dmg = 10000;
     const char *el = getenv("DM_D3_ERRLOG");
     int errlog = el && *el ? strcmp(el, "0") != 0 : -1;   // -1 = with any mod
-    if (!season && !buffs && !cheats && !challenge && move == 1.0f && atk == 1.0f && errlog <= 0) { LOG("[d3mods] off (no DM_D3_SEASON / BUFFS / CHEATS / CHALLENGE / SPEED / ATKSPEED)"); return; }
+    if (!season && !buffs && !cheats && !challenge && move == 1.0f && atk == 1.0f && dmg == 1 && errlog <= 0) { LOG("[d3mods] off (no DM_D3_SEASON / BUFFS / CHEATS / CHALLENGE / SPEED / ATKSPEED / DMG)"); return; }
     for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) g_m = &g_mod[i];
     if (!g_m) { LOG("【红】[d3mods] no main module: mods off"); return; }
     if (season && signin() && patch_feature("season", "offline season")) {
@@ -659,6 +718,7 @@ void dm_d3_mods_install(void) {
     }
     if (move != 1.0f && hook(F_MOVESPEED, (void *)h_movespeed, (void **)&o_movespeed, "movement speed")) { g_move = move; LOG("[d3mods] movement speed x%.2f", move); }
     if (atk != 1.0f && fn_ok(F_ATTRSETF) && hook(F_ATKSPEED, (void *)h_atkspeed, (void **)&o_atkspeed, "attack speed")) { g_atk = atk; LOG("[d3mods] attack speed x%.2f", atk); }
+    if (dmg > 1) install_damage_mult(dmg);
     if (challenge) cr_install();
     if (errlog) hook(F_ERRMSG, (void *)h_errmsg, (void **)&o_errmsg, "game error messages (log)");
     if (g_season || g_buffs || g_cr) {

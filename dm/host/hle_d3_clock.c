@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 
 __attribute__((weak)) double dm_pace_cap_hz(void);
@@ -21,21 +22,24 @@ extern unsigned dm_d3_gfx_extra_mb;
 uint8_t *g_d3_clock_base = NULL;
 
 enum {
-    CLK_GOT_GAME    = 0x114a840,
-    CLK_GAME        = 0x1905610,
-    CLK_FRAME_FN    = 0x40810,
-    CLK_CLOCK_NOW   = 0xa49c30,
-    CLK_ACTOR_SITE  = 0x2b6f40,
-    CLK_SHADOW_SIZE = 0x158488,
-    CLK_GFX_HEAP    = 0xa36c34,
-    CLK_COOP_LOWFX  = 0x27be30,
+    CLK_GOT_GAME     = 0x114a840,
+    CLK_GAME         = 0x1905610,
+    CLK_FRAME_FN     = 0x40810,
+    CLK_CLOCK_NOW    = 0xa49c30,
+    CLK_ACTOR_SITE   = 0x2b6f40,
+    CLK_SHADOW_SIZE  = 0x158488,
+    CLK_GFX_HEAP     = 0xa36c34,
+    CLK_COOP_LOWFX   = 0x27be30,
+    CLK_IDPROGRESS   = 0x206340,
+    CLK_ID_CRAFT_CHK = 0x20636c,
 };
 
 static const uint32_t k_frame[4] = {0xd105c3ffu, 0x6d0d3befu, 0x6d0e33edu, 0x6d0f2bebu};
 static const uint32_t k_clock_now[2] = {0xa9bf7bfdu, 0x910003fdu};
 static const uint32_t k_actor_site[5] = {0x900074a8u, 0xf9442108u, 0xf9400908u, 0xbd423800u, 0xbd406102u};
-static const uint32_t k_shadow_orig = 0x321603f4u;   // mov w20, #0x400
-static const uint32_t k_coop_orig   = 0xb9406000u;   // ldr w0, [x0, #0x60]
+static const uint32_t k_shadow_orig   = 0x321603f4u;   // mov w20, #0x400
+static const uint32_t k_coop_orig     = 0xb9406000u;   // ldr w0, [x0, #0x60]
+static const uint32_t k_id_craft_orig = 0x1e213800u;   // fmov s0, #1.0 (before Instant Crafting patch)
 
 typedef uint32_t (*frame_fn_t)(uint32_t game_t);
 typedef uint32_t (*clock_now_fn_t)(void);
@@ -113,6 +117,34 @@ uint32_t d3_actor_time(uint64_t cg, uint64_t mv, uint32_t orig) {
     uint32_t u;
     memcpy(&u, &t, 4);
     return u;
+}
+
+static uint64_t clk_now_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+static float d3_idprogress_hook(uint32_t end, uint32_t dur) {
+    if (!dur || !g_d3_clock_base) return 1.0f;
+    uint32_t cur = *(const volatile uint32_t *)(g_d3_clock_base + CLK_GAME + 0x94);
+    int32_t left = (int32_t)(end - cur);
+    uint32_t gone = dur - (uint32_t)(left < 0 ? 0 : left > (int32_t)dur ? (int32_t)dur : left);
+    static struct { uint32_t end, dur; uint64_t t0; } seen[4];
+    static unsigned next;
+    uint64_t now = clk_now_ns();
+    uint64_t span = (uint64_t)dur * 1000000000ull / 60ull;
+    int i = 0;
+    while (i < 4 && !(seen[i].t0 && seen[i].end == end && seen[i].dur == dur)) i++;
+    if (i == 4) {
+        i = (int)(next++ & 3u);
+        seen[i].end = end;
+        seen[i].dur = dur;
+        uint64_t el = (uint64_t)gone * 1000000000ull / 60ull;
+        seen[i].t0 = now > el ? now - el : 1ull;
+    }
+    uint64_t t = now > seen[i].t0 ? now - seen[i].t0 : 0;
+    return t >= span ? 1.0f : (float)((double)t / (double)span);
 }
 
 void dm_d3_clock_install(void);
@@ -217,5 +249,23 @@ void dm_d3_clock_install(void) {
 
     LOG("[d3clock] installed: frame clock main+%#x + actor interpolation main+%#x (active at 120 Hz; DM_D3_CLOCK120=0 disables)",
         CLK_FRAME_FN, CLK_ACTOR_SITE);
+
+    const char *id_env = getenv("DM_D3_IDENTIFY_FRAMES");
+    if (!id_env || atoi(id_env) == 0) {
+        if (m->text_end >= CLK_ID_CRAFT_CHK + 4) {
+            uint32_t wchk = *(const uint32_t *)(m->base + CLK_ID_CRAFT_CHK);
+            if (wchk == k_id_craft_orig) {
+                uint64_t id_to = (uint64_t)(uintptr_t)d3_idprogress_hook;
+                uint32_t id_jmp[4] = {0x58000050u, 0xd61f0200u, (uint32_t)id_to, (uint32_t)(id_to >> 32)};
+                if (!patch_words(m->base, CLK_IDPROGRESS, id_jmp, 4)) {
+                    LOG("[d3clock] 120 fps: real-time identify & gem upgrade bar timing installed (main+%#x)", CLK_IDPROGRESS);
+                } else {
+                    LOG("【红】[d3clock] mprotect RW failed at identify progress site");
+                }
+            } else if (wchk == 0xd503201fu) {
+                LOG("[d3clock] real-time identify bar skipped (Instant Crafting active)");
+            }
+        }
+    }
 }
 #endif

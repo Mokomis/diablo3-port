@@ -50,3 +50,53 @@ d3_actor_time_tramp:
     add x16, x16, x17
     br x16
     .size d3_actor_time_tramp, .-d3_actor_time_tramp
+
+// [D3] ARM64 trampoline for PowerAPI_DoPayload damage multiplier (main+0x97f670).
+// Invoked via `bl <near_stub>` which sets x30 = main+0x97f674. Preserves all caller-saved GP/SIMD
+// registers + NZCV, passes x0 = x21 (target ACD) and x1 = original sp + 0xdc (7 floats) to
+// d3_mods_damage(target_acd, dmg), restores state, executes replaced `ldrb w8, [x0, #0x19a]`, and returns.
+    .globl d3_damage_tramp
+    .hidden d3_damage_tramp
+    .type d3_damage_tramp, %function
+d3_damage_tramp:
+    stp x29, x30, [sp, #-16]!
+    stp x0, x1, [sp, #-16]!
+    stp x2, x3, [sp, #-16]!
+    stp x4, x5, [sp, #-16]!
+    stp x6, x7, [sp, #-16]!
+    stp x8, x9, [sp, #-16]!
+    stp x10, x11, [sp, #-16]!
+    stp x12, x13, [sp, #-16]!
+    stp x14, x15, [sp, #-16]!
+    stp x16, x17, [sp, #-16]!
+    mrs x9, nzcv
+    stp x9, x19, [sp, #-16]!
+    stp q0, q1, [sp, #-32]!
+    stp q2, q3, [sp, #-32]!
+    stp q4, q5, [sp, #-32]!
+    stp q6, q7, [sp, #-32]!
+
+    mov x0, x21
+    add x1, sp, #524
+    bl d3_mods_damage
+
+    ldp q6, q7, [sp], #32
+    ldp q4, q5, [sp], #32
+    ldp q2, q3, [sp], #32
+    ldp q0, q1, [sp], #32
+    ldp x9, x19, [sp], #16
+    msr nzcv, x9
+    ldp x16, x17, [sp], #16
+    ldp x14, x15, [sp], #16
+    ldp x12, x13, [sp], #16
+    ldp x10, x11, [sp], #16
+    ldp x8, x9, [sp], #16
+    ldp x6, x7, [sp], #16
+    ldp x4, x5, [sp], #16
+    ldp x2, x3, [sp], #16
+    ldp x0, x1, [sp], #16
+    ldp x29, x30, [sp], #16
+
+    ldrb w8, [x0, #0x19a]
+    ret
+    .size d3_damage_tramp, .-d3_damage_tramp

@@ -93,6 +93,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     static native void nativeSetUpscale(int mode);      // [D3] gear "Upscale": 0 off, 1 auto (live; vulkan_present.cpp namespace upscale)
     static native void nativeSetGrade(int mode);        // [D3] gear "OLED color & debanding": 0 off, 1 rich, 2 filmic (live; vulkan_present.cpp)
     static native void nativeSetD3Zoom(int percent);    // [D3] gear "Camera zoom" 70..140 % (live; hle_d3_zoom.c, issue #31)
+    static native void nativeSetAutoCast(int mask, int intervalMs);   // [D3] mods "Auto-cast skills" (live; hle_d3_ui.c)
     static native void nativeSetD3Drs(boolean on);      // [D3] gear "Game dynamic resolution": on = the game's DRS, off = always full resolution (live; hle_d3_drs.c)
     static native int nativeHdTexStart(String romfsDir, String weightsPath, int preset);
     static native void nativeHdTexCancel();
@@ -672,6 +673,12 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
                 if (!"1".equals(speed)) Os.setenv("DM_D3_SPEED", speed, true); else Os.unsetenv("DM_D3_SPEED");
                 String atk = p.getString("d3_atkspeed", "1");
                 if (!"1".equals(atk)) Os.setenv("DM_D3_ATKSPEED", atk, true); else Os.unsetenv("DM_D3_ATKSPEED");
+                String dmg = p.getString("d3_dmg", "1");
+                if (!"1".equals(dmg)) Os.setenv("DM_D3_DMG", dmg, true); else Os.unsetenv("DM_D3_DMG");
+                int acMask = p.getInt("d3_autocast_mask", 0) & 0x3f;
+                int acMs = p.getInt("d3_autocast_ms", 1000);
+                if (acMask != 0) { Os.setenv("DM_D3_AUTOCAST_MASK", String.valueOf(acMask), true); Os.setenv("DM_D3_AUTOCAST_MS", String.valueOf(acMs), true); }
+                else { Os.unsetenv("DM_D3_AUTOCAST_MASK"); Os.unsetenv("DM_D3_AUTOCAST_MS"); }
                 // Challenge Rift offline (issue #27): the weekly rift from the bundled dumps, its cache once a week
                 if (p.getBoolean("d3_challenge", false)) Os.setenv("DM_D3_CHALLENGE", "1", true); else Os.unsetenv("DM_D3_CHALLENGE");
                 // Multiplayer (gear "Multiplayer", next launch): local co-op with several controllers (hle_hid.c npads No2..No4, front_android.c:
@@ -1562,6 +1569,9 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
         R.string.d3_cheat_gemfast, R.string.d3_cheat_orbs, R.string.d3_cheat_legendary, R.string.d3_cheat_equipany, R.string.d3_cheat_reddmg};
     static final String[] D3_LOOT_KEYS = {"", "ancient", "primal", "noprimal", "noancient"};   // also in d3_cheats (hooks LootRollForAncientLegendary)
     static final String[] D3_MULTS = {"1", "1.25", "1.5", "2", "3"};
+    static final String[] D3_DMG_MULTS = {"1", "2", "5", "10", "50", "100", "1000", "10000"};
+    static final int[] D3_AC_MS = {500, 1000, 3000, 7000};
+    static final String[] D3_AC_LABELS = {"A", "B", "X", "Y", "R", "ZR"};
     private android.widget.Spinner d3Spinner(LinearLayout box, String[] items, int at) {
         android.widget.Spinner sp = new android.widget.Spinner(this);
         sp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, items));
@@ -1619,6 +1629,25 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
             android.widget.Spinner moveS = d3Spinner(box, multLabels(ui), java.util.Arrays.asList(D3_MULTS).indexOf(p.getString("d3_speed", "1")));
             TextView atkT = new TextView(this); atkT.setText(ui.getString(R.string.d3_atkspeed)); atkT.setPadding(0, 16, 0, 0); box.addView(atkT);
             android.widget.Spinner atkS = d3Spinner(box, multLabels(ui), java.util.Arrays.asList(D3_MULTS).indexOf(p.getString("d3_atkspeed", "1")));
+            TextView dmgT = new TextView(this); dmgT.setText(when(ui, R.string.d3_dmg_mult, false)); dmgT.setPadding(0, 16, 0, 0); box.addView(dmgT);
+            String[] dmgLabels = new String[D3_DMG_MULTS.length]; dmgLabels[0] = ui.getString(R.string.d3_off);
+            for (int i = 1; i < dmgLabels.length; i++) dmgLabels[i] = "×" + D3_DMG_MULTS[i];
+            int dmgIdx = Math.max(0, java.util.Arrays.asList(D3_DMG_MULTS).indexOf(p.getString("d3_dmg", "1")));
+            android.widget.Spinner dmgS = d3Spinner(box, dmgLabels, dmgIdx);
+            heading(box, when(ui, R.string.d3_autocast_title, true));
+            int acMaskWas = p.getInt("d3_autocast_mask", 0) & 0x3f;
+            LinearLayout acRow = new LinearLayout(this); acRow.setOrientation(LinearLayout.HORIZONTAL);
+            CheckBox[] acC = new CheckBox[D3_AC_LABELS.length];
+            for (int i = 0; i < D3_AC_LABELS.length; i++) {
+                acC[i] = new CheckBox(this); acC[i].setText(D3_AC_LABELS[i]); acC[i].setChecked((acMaskWas & (1 << i)) != 0);
+                acC[i].setPadding(0, 0, 16, 0); acRow.addView(acC[i]);
+            }
+            box.addView(acRow);
+            TextView acIvT = new TextView(this); acIvT.setText(ui.getString(R.string.d3_autocast_interval)); acIvT.setPadding(0, 12, 0, 0); box.addView(acIvT);
+            int acMsWas = p.getInt("d3_autocast_ms", 1000);
+            int acIvAt = 1; for (int i = 0; i < D3_AC_MS.length; i++) if (D3_AC_MS[i] == acMsWas) acIvAt = i;
+            RadioGroup acIvG = radios(box, new String[] {"0.5 s", "1 s", "3 s", "7 s"}, 9750, acIvAt, true);
+            note(box, ui.getString(R.string.d3_autocast_note));
             note(box, ui.getString(R.string.d3_cheats_note));
             android.widget.ScrollView scroll = new android.widget.ScrollView(this); scroll.addView(box);
             new AlertDialog.Builder(this).setTitle(ui.getString(R.string.d3_mods_title)).setView(scroll)
@@ -1629,9 +1658,14 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
                     for (int i = 0; i < D3_CHEAT_KEYS.length; i++) if (cheatC[i].isChecked()) c.append(c.length() > 0 ? "," : "").append(D3_CHEAT_KEYS[i]);
                     String loot = D3_LOOT_KEYS[lootS.getSelectedItemPosition()];
                     if (!loot.isEmpty()) c.append(c.length() > 0 ? "," : "").append(loot);
+                    int acMask = 0; for (int i = 0; i < acC.length; i++) if (acC[i].isChecked()) acMask |= (1 << i);
+                    int acMs = D3_AC_MS[picked(acIvG, 9750, D3_AC_MS.length)];
                     p.edit().putInt("d3_season", s > 0 ? D3_SEASON_FIRST + s - 1 : 0).putString("d3_buffs", b.toString()).putString("d3_cheats", c.toString())
                         .putString("d3_speed", D3_MULTS[moveS.getSelectedItemPosition()]).putString("d3_atkspeed", D3_MULTS[atkS.getSelectedItemPosition()])
+                        .putString("d3_dmg", D3_DMG_MULTS[dmgS.getSelectedItemPosition()])
+                        .putInt("d3_autocast_mask", acMask).putInt("d3_autocast_ms", acMs)
                         .putBoolean("d3_challenge", challengeC.isChecked()).apply();
+                    if (libraryLoaded && started) try { nativeSetAutoCast(acMask, acMs); } catch (UnsatisfiedLinkError ignored) {}
                 })
                 .setNegativeButton(ui.getString(R.string.d3_cancel), null).show();
         });
