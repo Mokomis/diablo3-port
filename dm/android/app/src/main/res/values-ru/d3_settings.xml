@@ -55,6 +55,10 @@
     <string name="d3_hdtex_p1">Баланс — ИИ 2× + нормали (до 512px) · ~6–7 мин</string>
     <string name="d3_hdtex_p2">Быстрый полный — резкий 2× + нормали (до 1024px) · ~2–3 мин</string>
     <string name="d3_hdtex_p3">Карты нормалей — гладкий 2× (до 1024px) · ~1 мин</string>
+    <string name="d3_hdtex_first_title">Собрать 2× ИИ HD-текстуры?</string>
+    <string name="d3_hdtex_first_msg">D3 Odin может один раз увеличить текстуры и карты нормалей в 2× на этом устройстве перед запуском (нужно ~4–5 ГБ свободного места). Вы также можете собрать или включить их позже в меню ⚙.</string>
+    <string name="d3_hdtex_first_build">Собрать 2× HD-текстуры…</string>
+    <string name="d3_hdtex_first_skip">Не сейчас</string>
     <string name="d3_grade_title">OLED-цвет и дебандинг</string>
     <string name="d3_grade_rich">Насыщ. OLED</string>
     <string name="d3_grade_filmic">Кино ACES</string>

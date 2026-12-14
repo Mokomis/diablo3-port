@@ -56,6 +56,10 @@
     <string name="d3_hdtex_p1">均衡模式 — 2× AI 超分 + 法线（最高 512px）· 约 6–7 分钟</string>
     <string name="d3_hdtex_p2">极速全量 — 2× 锐化 + 法线（最高 1024px）· 约 2–3 分钟</string>
     <string name="d3_hdtex_p3">法线贴图伴侣 — 2× 平滑放大（最高 1024px）· 约 1 分钟</string>
+    <string name="d3_hdtex_first_title">是否生成 2× AI 高清贴图？</string>
+    <string name="d3_hdtex_first_msg">D3 Odin 可在启动前在本机一次性将游戏贴图与法线贴图 2× 超分升级（需要约 4–5 GB 可用空间）。您也可以随时在 ⚙ 设置菜单中生成或开关。</string>
+    <string name="d3_hdtex_first_build">生成 2× 高清贴图…</string>
+    <string name="d3_hdtex_first_skip">暂不</string>
     <string name="d3_grade_title">OLED 色彩与去色带</string>
     <string name="d3_grade_rich">OLED 浓郁</string>
     <string name="d3_grade_filmic">电影 ACES</string>

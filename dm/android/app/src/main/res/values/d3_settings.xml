@@ -56,6 +56,10 @@
     <string name="d3_hdtex_p1">Balanced — 2× AI Neural + Normals (up to 512px) · ~6–7 min</string>
     <string name="d3_hdtex_p2">Fast Full — 2× Sharp + Normals (up to 1024px) · ~2–3 min</string>
     <string name="d3_hdtex_p3">Normal Maps Companion — 2× Smooth (up to 1024px) · ~1 min</string>
+    <string name="d3_hdtex_first_title">Build 2× AI HD Textures?</string>
+    <string name="d3_hdtex_first_msg">D3 Odin can upscale the game\'s textures and normal maps 2× on this device before starting (needs ~4–5 GB free space). You can also build or toggle this anytime later in the ⚙ settings menu.</string>
+    <string name="d3_hdtex_first_build">Build 2× HD Textures…</string>
+    <string name="d3_hdtex_first_skip">Not now</string>
     <string name="d3_grade_title">OLED color &amp; debanding</string>
     <string name="d3_grade_rich">OLED Rich</string>
     <string name="d3_grade_filmic">Filmic ACES</string>

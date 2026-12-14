@@ -1158,12 +1158,65 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
                     stopped[0] = true;
                     getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                     if (prog.isShowing()) prog.dismiss();
-                    android.widget.Toast.makeText(DmActivity.this, st == 2 ? ui.getString(R.string.d3_hdtex_restart) : text, android.widget.Toast.LENGTH_LONG).show();
+                    android.widget.Toast.makeText(DmActivity.this, (st == 2 && started) ? ui.getString(R.string.d3_hdtex_restart) : text, android.widget.Toast.LENGTH_LONG).show();
                     if (onDone != null) onDone.run();
                 }
             }
         };
         h.postDelayed(poll, 250);
+    }
+    private boolean hdTexPromptShowing = false;
+    private boolean maybePromptHdTexOnFirstStart() {
+        if (hdTexPromptShowing) return true;
+        SharedPreferences p = doomPrefs();
+        if (p.getBoolean("d3_hdtex_prompted", false)) return false;
+        File romfs = new File(d3RomfsDir());
+        File cpks = new File(romfs, "CPKs");
+        String[] cpkList = cpks.isDirectory() ? cpks.list() : null;
+        if (cpkList == null || cpkList.length == 0) return false;
+        int[] info = parseHdPackInfo();
+        if (info[0] + info[1] > 0) { p.edit().putBoolean("d3_hdtex_prompted", true).apply(); return false; }
+        File upd2 = new File(romfs, "Update2/CPKs");
+        String[] u2 = upd2.isDirectory() ? upd2.list() : null;
+        if (u2 != null) for (String n : u2) {
+            if (n.toLowerCase(Locale.US).startsWith("ps4textures")) {
+                p.edit().putBoolean("d3_hdtex_prompted", true).apply();
+                return false;
+            }
+        }
+        hdTexPromptShowing = true;
+        android.content.Context ui = d3Ui();
+        new AlertDialog.Builder(this)
+            .setTitle(ui.getString(R.string.d3_hdtex_first_title))
+            .setMessage(ui.getString(R.string.d3_hdtex_first_msg))
+            .setCancelable(false)
+            .setPositiveButton(ui.getString(R.string.d3_hdtex_first_build), (d, w) -> {
+                String[] choices = {
+                    ui.getString(R.string.d3_hdtex_p0),
+                    ui.getString(R.string.d3_hdtex_p1),
+                    ui.getString(R.string.d3_hdtex_p2)
+                };
+                new AlertDialog.Builder(this)
+                    .setTitle(ui.getString(R.string.d3_hdtex_pick_title))
+                    .setCancelable(false)
+                    .setItems(choices, (d2, which) -> {
+                        p.edit().putBoolean("d3_hdtex_prompted", true).apply();
+                        startHdTexBuilder(ui, which, () -> { hdTexPromptShowing = false; startHost(); });
+                    })
+                    .setNegativeButton(ui.getString(R.string.d3_cancel), (d2, w2) -> {
+                        p.edit().putBoolean("d3_hdtex_prompted", true).apply();
+                        hdTexPromptShowing = false;
+                        startHost();
+                    })
+                    .show();
+            })
+            .setNegativeButton(ui.getString(R.string.d3_hdtex_first_skip), (d, w) -> {
+                p.edit().putBoolean("d3_hdtex_prompted", true).apply();
+                hdTexPromptShowing = false;
+                startHost();
+            })
+            .show();
+        return true;
     }
     private static String when(android.content.Context ui, int label, boolean now) {
         return ui.getString(R.string.d3_label_fmt, ui.getString(label), ui.getString(now ? R.string.d3_when_now : R.string.d3_when_next));
@@ -1704,6 +1757,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
         // [D3] GPUs without BC: offer the ASTC texture cache before the game starts; while it is made (up front only) the game waits
         if (D3 && !started && textures.holdingStart()) return;
         if (D3 && !started && !texturesAsked) { texturesAsked = true; if (textures.askAtStart(this::startHost)) return; }
+        if (D3 && !started && maybePromptHdTexOnFirstStart()) return;
         if (!view.getHolder().getSurface().isValid() || view.getWidth() <= 0 || view.getHeight() <= 0) return;
         File ext = getExternalFilesDir(null);
         if (ext == null) { showStartError(getString(R.string.dmAndroidStorage)); return; }
