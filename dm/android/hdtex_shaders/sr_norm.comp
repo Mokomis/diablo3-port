@@ -1,0 +1,68 @@
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(push_constant) uniform PC {
+    uint src_w;
+    uint src_h;
+    uint dst_w;
+    uint dst_h;
+} pc;
+
+layout(std430, set = 0, binding = 0) readonly buffer InImg { uvec2 src[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer OutImg { uvec2 dst[]; };
+
+vec4 load_clamped(int ix, int iy) {
+    int x = clamp(ix, 0, int(pc.src_w) - 1);
+    int y = clamp(iy, 0, int(pc.src_h) - 1);
+    uvec2 p = src[uint(y) * pc.src_w + uint(x)];
+    return vec4(unpackHalf2x16(p.x), unpackHalf2x16(p.y));
+}
+
+void catmull_weights(float t, out float w0, out float w1, out float w2, out float w3) {
+    float t2 = t * t;
+    float t3 = t2 * t;
+    w0 = -0.5 * t + t2 - 0.5 * t3;
+    w1 = 1.0 - 2.5 * t2 + 1.5 * t3;
+    w2 = 0.5 * t + 2.0 * t2 - 1.5 * t3;
+    w3 = -0.5 * t2 + 0.5 * t3;
+}
+
+void main() {
+    uint ox = gl_GlobalInvocationID.x;
+    uint oy = gl_GlobalInvocationID.y;
+    if (ox >= pc.dst_w || oy >= pc.dst_h) return;
+
+    float sx = (float(ox) + 0.5) * 0.5 - 0.5;
+    float sy = (float(oy) + 0.5) * 0.5 - 0.5;
+    int ix = int(floor(sx));
+    int iy = int(floor(sy));
+    float fx = sx - float(ix);
+    float fy = sy - float(iy);
+
+    float wx0, wx1, wx2, wx3;
+    float wy0, wy1, wy2, wy3;
+    catmull_weights(fx, wx0, wx1, wx2, wx3);
+    catmull_weights(fy, wy0, wy1, wy2, wy3);
+
+    vec4 acc = vec4(0.0);
+    for (int j = -1; j <= 2; ++j) {
+        float wy = (j == -1) ? wy0 : ((j == 0) ? wy1 : ((j == 1) ? wy2 : wy3));
+        vec4 row =
+            load_clamped(ix - 1, iy + j) * wx0 +
+            load_clamped(ix + 0, iy + j) * wx1 +
+            load_clamped(ix + 1, iy + j) * wx2 +
+            load_clamped(ix + 2, iy + j) * wx3;
+        acc += row * wy;
+    }
+
+    // Clamp strictly within local 2x2 texel hull so normal angles & DXT5nm channels never overshoot
+    vec4 c00 = load_clamped(ix, iy);
+    vec4 c10 = load_clamped(ix + 1, iy);
+    vec4 c01 = load_clamped(ix, iy + 1);
+    vec4 c11 = load_clamped(ix + 1, iy + 1);
+    vec4 mn = min(min(c00, c10), min(c01, c11));
+    vec4 mx = max(max(c00, c10), max(c01, c11));
+    acc = clamp(clamp(acc, mn, mx), 0.0, 1.0);
+
+    dst[oy * pc.dst_w + ox] = uvec2(packHalf2x16(acc.xy), packHalf2x16(acc.zw));
+}

@@ -91,8 +91,15 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     static native void nativeSetAniso(int level);       // [D3] gear "Anisotropic filtering": 0 off, 4/8/16 (live; xbg_game.cpp namespace aniso)
     static native void nativeSetLodBias(int tenths);    // [D3] gear "Texture LOD bias": 0, -5 (-0.5), -10 (-1.0) (live; xbg_game.cpp namespace lodbias)
     static native void nativeSetUpscale(int mode);      // [D3] gear "Upscale": 0 off, 1 auto (live; vulkan_present.cpp namespace upscale)
+    static native void nativeSetGrade(int mode);        // [D3] gear "OLED color & debanding": 0 off, 1 rich, 2 filmic (live; vulkan_present.cpp)
     static native void nativeSetD3Zoom(int percent);    // [D3] gear "Camera zoom" 70..140 % (live; hle_d3_zoom.c, issue #31)
     static native void nativeSetD3Drs(boolean on);      // [D3] gear "Game dynamic resolution": on = the game's DRS, off = always full resolution (live; hle_d3_drs.c)
+    static native int nativeHdTexStart(String romfsDir, String weightsPath, int preset);
+    static native void nativeHdTexCancel();
+    static native String nativeHdTexStatus();
+    static native int nativeHdTexSetEnabled(String romfsDir, boolean on);
+    static native int nativeHdTexClear(String romfsDir);
+    static native String nativeHdTexPackInfo(String romfsDir);
     static final String FRONT_DATA_DIR = "Diablo3Mobile";   // Download/<this>: the player's data folder; save exports go to its saves/
     private FrontMenu front;
     private SaveTransfer saves;
@@ -627,6 +634,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
                 Os.setenv("DM_GFX_LOD_BIAS", String.format(java.util.Locale.US, "%.1f", d3LodTenths(p) / 10.0), true);
                 Os.setenv("DM_D3_SHADOWS", p.getBoolean("d3_shadows", false) ? "1" : "0", true);
                 Os.setenv("DM_GFX_UPSCALE", p.getInt("d3_upscale", 0) == 1 ? "auto" : "0", true);
+                Os.setenv("DM_GFX_GRADE", String.valueOf(Math.max(0, Math.min(2, p.getInt("d3_grade", 0)))), true);
                 // The game's dynamic resolution (hle_d3_drs.c, issue #23): on = its own DRS (3D down to 0.7 when the GPU is late), off = always
                 // full resolution; also switched live from the gear (nativeSetD3Drs)
                 Os.setenv("DM_D3_DRS", p.getBoolean("d3_drs", true) ? "auto" : "off", true);
@@ -1068,6 +1076,95 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     }
     private static int indexOf(String[] v, String x) { for (int i = 0; i < v.length; i++) if (v[i].equals(x)) return i; return 0; }
     private static int indexOf(int[] v, int x) { for (int i = 0; i < v.length; i++) if (v[i] == x) return i; return 0; }
+    private String d3RomfsDir() {
+        return new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), DATA_DIR + "/romfs").getAbsolutePath();
+    }
+    private File ensureHdTexWeights() throws IOException {
+        File out = new File(getFilesDir(), "d3_sr2x.bin");
+        try (java.io.InputStream in = getAssets().open("d3_sr2x.bin")) {
+            byte[] data = in.readAllBytes();
+            if (out.length() != data.length) {
+                try (java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) { fos.write(data); }
+            }
+        }
+        return out;
+    }
+    private int[] parseHdPackInfo() {
+        int[] r = {0, 0, 0};
+        if (!libraryLoaded) return r;
+        try {
+            String[] p = nativeHdTexPackInfo(d3RomfsDir()).split("\\|", -1);
+            for (int i = 0; i < 3 && i < p.length; i++) r[i] = Integer.parseInt(p[i]);
+        } catch (Throwable ignored) {}
+        return r;
+    }
+    private String formatHdPackStatus(android.content.Context ui, int[] info) {
+        int total = info[0] + info[1];
+        if (total == 0) return ui.getString(R.string.d3_hdtex_empty);
+        String state = info[0] > 0 ? ui.getString(R.string.d3_hdtex_on) : ui.getString(R.string.d3_hdtex_off);
+        return ui.getString(R.string.d3_hdtex_ready, total, info[2], state);
+    }
+    private void startHdTexBuilder(android.content.Context ui, int preset, Runnable onDone) {
+        if (!libraryLoaded) return;
+        String weightsPath = "";
+        if (preset < 2) {
+            try { weightsPath = ensureHdTexWeights().getAbsolutePath(); }
+            catch (IOException e) { android.widget.Toast.makeText(this, "Missing d3_sr2x.bin: " + e.getMessage(), android.widget.Toast.LENGTH_LONG).show(); return; }
+        }
+        if (nativeHdTexStart(d3RomfsDir(), weightsPath, preset) != 0) {
+            android.widget.Toast.makeText(this, "HD texture builder already running", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        LinearLayout panel = new LinearLayout(this); panel.setOrientation(LinearLayout.VERTICAL); panel.setPadding(48, 28, 48, 12);
+        android.widget.ProgressBar bar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(1000); bar.setIndeterminate(true);
+        TextView msg = new TextView(this); msg.setPadding(0, 16, 0, 0); msg.setText("Indexing archives…");
+        panel.addView(bar); panel.addView(msg);
+        final boolean[] stopped = {false};
+        AlertDialog prog = new AlertDialog.Builder(this)
+            .setTitle(ui.getString(R.string.d3_hdtex_building))
+            .setView(panel)
+            .setCancelable(false)
+            .setNegativeButton(ui.getString(R.string.d3_cancel), (d, w) -> nativeHdTexCancel())
+            .show();
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        Runnable poll = new Runnable() {
+            @Override public void run() {
+                if (stopped[0]) return;
+                String raw = "";
+                try { raw = nativeHdTexStatus(); } catch (Throwable ignored) {}
+                String[] f = raw.split("\\|", 6);
+                int st = f.length > 0 ? Integer.parseInt(f[0]) : -1;
+                int done = f.length > 1 ? Integer.parseInt(f[1]) : 0;
+                int tot = f.length > 2 ? Integer.parseInt(f[2]) : 0;
+                int tps10 = f.length > 3 ? Integer.parseInt(f[3]) : 0;
+                int eta = f.length > 4 ? Integer.parseInt(f[4]) : 0;
+                String text = f.length > 5 ? f[5] : "";
+                if (tot > 0) {
+                    bar.setIndeterminate(false);
+                    bar.setProgress((int) Math.min(1000L, (long) done * 1000L / tot));
+                    int pct = (int) Math.min(100L, (long) done * 100L / tot);
+                    String rate = tps10 > 0 ? String.format(Locale.US, " · %.1f tex/s", tps10 / 10.0) : "";
+                    String etaStr = eta > 0 ? String.format(Locale.US, " · %dm %02ds left", eta / 60, eta % 60) : "";
+                    msg.setText(done + " / " + tot + " (" + pct + "%)" + rate + etaStr);
+                } else {
+                    bar.setIndeterminate(true);
+                    msg.setText(text);
+                }
+                if (st == 1) {
+                    h.postDelayed(this, 250);
+                } else {
+                    stopped[0] = true;
+                    getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    if (prog.isShowing()) prog.dismiss();
+                    android.widget.Toast.makeText(DmActivity.this, st == 2 ? ui.getString(R.string.d3_hdtex_restart) : text, android.widget.Toast.LENGTH_LONG).show();
+                    if (onDone != null) onDone.run();
+                }
+            }
+        };
+        h.postDelayed(poll, 250);
+    }
     private static String when(android.content.Context ui, int label, boolean now) {
         return ui.getString(R.string.d3_label_fmt, ui.getString(label), ui.getString(now ? R.string.d3_when_now : R.string.d3_when_next));
     }
@@ -1130,6 +1227,50 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
             // Console FXAA blur filter (xbg_game.cpp DM_D3_FXAA); next launch
             CheckBox fxaaC = new CheckBox(this); fxaaC.setText(when(ui, R.string.d3_fxaa, false)); fxaaC.setChecked(p.getBoolean("d3_fxaa", !ODIN)); box.addView(fxaaC);
             note(box, ui.getString(R.string.d3_fxaa_note));
+            // OLED color & debanding (vulkan_present.cpp DM_GFX_GRADE); live
+            heading(box, when(ui, R.string.d3_grade_title, true));
+            RadioGroup gradeG = radios(box, new String[] {ui.getString(R.string.d3_off), ui.getString(R.string.d3_grade_rich), ui.getString(R.string.d3_grade_filmic)}, 8900, Math.max(0, Math.min(2, p.getInt("d3_grade", 0))), true);
+            note(box, ui.getString(R.string.d3_grade_note));
+            // 2x AI HD Textures (d3_hdtex.c + d3_hdtex_vk.cpp); next launch
+            heading(box, when(ui, R.string.d3_hdtex_title, false));
+            final int[] hdInit = parseHdPackInfo();
+            CheckBox hdC = new CheckBox(this); hdC.setText(when(ui, R.string.d3_hdtex_enable, false));
+            hdC.setChecked(hdInit[0] > 0); hdC.setEnabled(hdInit[0] + hdInit[1] > 0); box.addView(hdC);
+            final TextView hdStatusT = note(box, formatHdPackStatus(ui, hdInit));
+            LinearLayout hdBtns = new LinearLayout(this); hdBtns.setOrientation(LinearLayout.HORIZONTAL);
+            android.widget.Button hdBuildB = new android.widget.Button(this); hdBuildB.setText(ui.getString(R.string.d3_hdtex_build)); hdBuildB.setAllCaps(false); hdBtns.addView(hdBuildB);
+            android.widget.Button hdClearB = new android.widget.Button(this); hdClearB.setText(ui.getString(R.string.d3_hdtex_clear)); hdClearB.setAllCaps(false);
+            hdClearB.setVisibility(hdInit[0] + hdInit[1] > 0 ? View.VISIBLE : View.GONE); hdBtns.addView(hdClearB);
+            box.addView(hdBtns);
+            note(box, ui.getString(R.string.d3_hdtex_note));
+            Runnable refreshHd = () -> {
+                int[] info = parseHdPackInfo();
+                boolean hasPack = info[0] + info[1] > 0;
+                hdC.setEnabled(hasPack); hdC.setChecked(info[0] > 0);
+                hdStatusT.setText(formatHdPackStatus(ui, info));
+                hdClearB.setVisibility(hasPack ? View.VISIBLE : View.GONE);
+            };
+            hdBuildB.setOnClickListener(v -> {
+                String[] choices = {
+                    ui.getString(R.string.d3_hdtex_p0),
+                    ui.getString(R.string.d3_hdtex_p1),
+                    ui.getString(R.string.d3_hdtex_p2),
+                    ui.getString(R.string.d3_hdtex_p3)
+                };
+                new AlertDialog.Builder(this)
+                    .setTitle(ui.getString(R.string.d3_hdtex_pick_title))
+                    .setItems(choices, (d, which) -> startHdTexBuilder(ui, which, refreshHd))
+                    .setNegativeButton(ui.getString(R.string.d3_cancel), null)
+                    .show();
+            });
+            hdClearB.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setMessage(ui.getString(R.string.d3_hdtex_confirm_clear))
+                .setPositiveButton(ui.getString(R.string.d3_driver_delete_yes), (d, w) -> {
+                    if (libraryLoaded) nativeHdTexClear(d3RomfsDir());
+                    refreshHd.run();
+                    android.widget.Toast.makeText(this, ui.getString(R.string.d3_hdtex_deleted), android.widget.Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton(ui.getString(R.string.d3_cancel), null).show());
             // The game's dynamic resolution (hle_d3_drs.c DM_D3_DRS); live
             CheckBox drsC = new CheckBox(this); drsC.setText(when(ui, R.string.d3_drs, true)); drsC.setChecked(p.getBoolean("d3_drs", true)); box.addView(drsC);
             note(box, ui.getString(R.string.d3_drs_note));
@@ -1265,6 +1406,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
                     .putInt("d3_res_tier", resTier).putBoolean("d3_native_res", resTier != 0).putInt("d3_upscale", picked(upG, 9600, 2))
                     .putInt("d3_aniso_level", anisoLv).putBoolean("d3_aniso", anisoLv > 0)
                     .putInt("d3_lod_bias", lodTenths).putBoolean("d3_shadows", shadowC.isChecked()).putBoolean("d3_fxaa", fxaaC.isChecked())
+                    .putInt("d3_grade", picked(gradeG, 8900, 3))
                     .putBoolean("d3_drs", drsC.isChecked()).putInt("d3_present", picked(presentG, 9700, 3)).putInt("d3_pad_layout", picked(padLayG, 9800, 2)).apply();
                 PauseMenu.byLetter = picked(padLayG, 9800, 2) == 1;
                 // [pace-vote] the limit applies at once (hle_nvn.c nvn_present_cap_set; the window's vote and display mode follow); only a real
@@ -1272,8 +1414,9 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
                 if (libraryLoaded && started && d3FpsLimit() != fpsWas) PaceVote.setCap(d3FpsLimit());
                 if (libraryLoaded && started) try { nativeSetPadLayout(PauseMenu.byLetter); } catch (UnsatisfiedLinkError e) { /* an older library */ }
                 if (libraryLoaded && started) try { nativeCpuCores(d3CpuCores()); } catch (UnsatisfiedLinkError e) { /* a library without the module */ }
-                if (libraryLoaded && started) try { nativeSetAniso(anisoLv); nativeSetLodBias(lodTenths); nativeSetUpscale(picked(upG, 9600, 2)); } catch (UnsatisfiedLinkError e) { /* an older library */ }
+                if (libraryLoaded && started) try { nativeSetAniso(anisoLv); nativeSetLodBias(lodTenths); nativeSetUpscale(picked(upG, 9600, 2)); nativeSetGrade(picked(gradeG, 8900, 3)); } catch (UnsatisfiedLinkError e) { /* an older library */ }
                 if (libraryLoaded && started) try { nativeSetD3Drs(drsC.isChecked()); } catch (UnsatisfiedLinkError e) { /* an older library */ }
+                if (libraryLoaded && hdC.isEnabled()) try { nativeHdTexSetEnabled(d3RomfsDir(), hdC.isChecked()); } catch (UnsatisfiedLinkError ignored) {}
                 cp.edit().putBoolean("fps", fps.isChecked()).putBoolean(FpsOverlay.PREF_DOT, fpsDot.isChecked()).putBoolean("d3_icons", iconsC.isChecked()).putBoolean("d3_hide_sticks", hideSt.isChecked()).putFloat("move_dz", DEADZONES[picked(dz, 4000, DEADZONES.length)])
                     .putInt("gear_mode", picked(gearG, 9000, D3_GEAR_LABELS.length)).putInt("d3_menu_swipe", picked(swG, 9300, 2)).apply();
                 if (d3Pad != null) d3Pad.reloadSettings();

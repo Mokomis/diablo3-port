@@ -211,9 +211,14 @@ if(DM_GAME STREQUAL "d3")
   add_library(astcenc STATIC ${ASTCENC_SRCS})
   target_compile_options(astcenc PRIVATE -O3 -ffp-contract=fast -Wno-unused-parameter)
   set_target_properties(astcenc PROPERTIES POSITION_INDEPENDENT_CODE ON)
-  target_sources(dm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/astc_convert.cpp)
+  target_sources(dm PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/astc_convert.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/d3_hdtex_vk.cpp
+    ${HOST}/d3_hdtex.c)
   set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/astc_convert.cpp PROPERTIES COMPILE_OPTIONS "-O2;-std=c++17")
-  target_include_directories(dm PRIVATE ${DM}/third_party/astcenc ${DM}/gfx/tex ${DM}/gfx/nvn ${DM}/gfx/vulkan/engine)
+  set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/d3_hdtex_vk.cpp PROPERTIES COMPILE_OPTIONS "-O2;-std=c++17")
+  set_source_files_properties(${HOST}/d3_hdtex.c PROPERTIES COMPILE_OPTIONS "-O2;-std=gnu17")
+  target_include_directories(dm PRIVATE ${DM}/third_party/astcenc ${DM}/gfx/tex ${DM}/gfx/nvn ${DM}/gfx/vulkan/engine ${HOST} ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(dm PRIVATE astcenc z)
 endif()
 target_compile_definitions(dm PRIVATE $<$<CONFIG:Debug>:DM_ANDROID_DEBUG_ENV=1>)

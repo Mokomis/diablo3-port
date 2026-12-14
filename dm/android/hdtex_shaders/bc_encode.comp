@@ -1,0 +1,202 @@
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(push_constant) uniform PC {
+    uint width;
+    uint height;
+    uint wb;
+    uint hb;
+    uint fmt; // 9/10=BC1, 11=BC2, 12=BC3
+} pc;
+
+layout(std430, set = 0, binding = 0) readonly buffer InImg { uvec2 src[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer OutBlocks { uint dst[]; };
+
+uint pack565(vec3 c) {
+    c = clamp(c, 0.0, 1.0);
+    uint r = uint(round(c.r * 31.0));
+    uint g = uint(round(c.g * 63.0));
+    uint b = uint(round(c.b * 31.0));
+    return (r << 11) | (g << 5) | b;
+}
+
+vec3 unpack565(uint c) {
+    return vec3(float((c >> 11) & 31u) / 31.0,
+                float((c >> 5) & 63u) / 63.0,
+                float(c & 31u) / 31.0);
+}
+
+float sqdist(vec3 a, vec3 b) {
+    vec3 d = a - b;
+    return dot(d, d);
+}
+
+void main() {
+    uint bx = gl_GlobalInvocationID.x;
+    uint by = gl_GlobalInvocationID.y;
+    if (bx >= pc.wb || by >= pc.hb) return;
+
+    vec4 px[16];
+    vec3 mn = vec3(1.0);
+    vec3 mx = vec3(0.0);
+    uint opaque_cnt = 0u;
+    bool has_trans = false;
+
+    for (uint i = 0u; i < 16u; ++i) {
+        uint x = min(bx * 4u + (i & 3u), pc.width - 1u);
+        uint y = min(by * 4u + (i >> 2), pc.height - 1u);
+        uvec2 raw = src[y * pc.width + x];
+        vec4 v = clamp(vec4(unpackHalf2x16(raw.x), unpackHalf2x16(raw.y)), 0.0, 1.0);
+        px[i] = v;
+        if ((pc.fmt == 9u || pc.fmt == 10u) && v.a < 0.5) {
+            has_trans = true;
+        } else {
+            mn = min(mn, v.rgb);
+            mx = max(mx, v.rgb);
+            opaque_cnt += 1u;
+        }
+    }
+
+    uint c0 = 0u;
+    uint c1 = 0u;
+    uint cbits = 0u;
+
+    if (opaque_cnt == 0u) {
+        // All transparent BC1 block: c0 <= c1, idx = 3
+        c0 = 0u;
+        c1 = 0u;
+        cbits = 0xffffffffu;
+    } else {
+        // Diagonal + 1-step PCA axis refinement on covariance of opaque pixels
+        vec3 mean = vec3(0.0);
+        for (uint i = 0u; i < 16u; ++i) {
+            if (!has_trans || px[i].a >= 0.5) mean += px[i].rgb;
+        }
+        mean /= float(opaque_cnt);
+
+        vec3 axis = mx - mn;
+        float alen = length(axis);
+        if (alen > 1e-4) {
+            axis /= alen;
+            // 2 power iterations on 3x3 covariance to pick dominant chromatic axis
+            mat3 cov = mat3(0.0);
+            for (uint i = 0u; i < 16u; ++i) {
+                if (!has_trans || px[i].a >= 0.5) {
+                    vec3 d = px[i].rgb - mean;
+                    cov[0] += d * d.x;
+                    cov[1] += d * d.y;
+                    cov[2] += d * d.z;
+                }
+            }
+            for (int it = 0; it < 2; ++it) {
+                vec3 v = cov * axis;
+                float vl = length(v);
+                if (vl > 1e-6) axis = v / vl;
+            }
+            // Pick endpoints from min/max projection onto axis
+            float tmin = 1e9, tmax = -1e9;
+            vec3 pmin = mn, pmax = mx;
+            for (uint i = 0u; i < 16u; ++i) {
+                if (!has_trans || px[i].a >= 0.5) {
+                    float t = dot(px[i].rgb - mean, axis);
+                    if (t < tmin) { tmin = t; pmin = px[i].rgb; }
+                    if (t > tmax) { tmax = t; pmax = px[i].rgb; }
+                }
+            }
+            vec3 inset = (pmax - pmin) * (1.0 / 32.0);
+            c0 = pack565(pmax - inset);
+            c1 = pack565(pmin + inset);
+        } else {
+            c0 = pack565(mx);
+            c1 = pack565(mn);
+        }
+
+        if (has_trans) {
+            // BC1 3-color + transparent mode requires c0 <= c1
+            if (c0 > c1) { uint tmp = c0; c0 = c1; c1 = tmp; }
+            vec3 p0 = unpack565(c0);
+            vec3 p1 = unpack565(c1);
+            vec3 p2 = 0.5 * (p0 + p1);
+            for (uint i = 0u; i < 16u; ++i) {
+                uint idx;
+                if (px[i].a < 0.5) {
+                    idx = 3u;
+                } else {
+                    float d0 = sqdist(px[i].rgb, p0);
+                    float d1 = sqdist(px[i].rgb, p1);
+                    float d2 = sqdist(px[i].rgb, p2);
+                    idx = (d0 <= d1 && d0 <= d2) ? 0u : ((d1 <= d2) ? 1u : 2u);
+                }
+                cbits |= (idx << (i * 2u));
+            }
+        } else {
+            // 4-color mode (BC1 requires c0 > c1 when c0 != c1; if c0 == c1, idx=0 gives exact p0 cleanly)
+            if (c0 < c1) { uint tmp = c0; c0 = c1; c1 = tmp; }
+            if (c0 == c1) {
+                cbits = 0u;
+            } else {
+                vec3 p0 = unpack565(c0);
+                vec3 p1 = unpack565(c1);
+                vec3 p2 = (2.0 * p0 + p1) / 3.0;
+                vec3 p3 = (p0 + 2.0 * p1) / 3.0;
+                for (uint i = 0u; i < 16u; ++i) {
+                    vec3 c = px[i].rgb;
+                    float d0 = sqdist(c, p0);
+                    float d1 = sqdist(c, p1);
+                    float d2 = sqdist(c, p2);
+                    float d3 = sqdist(c, p3);
+                    float m = min(min(d0, d1), min(d2, d3));
+                    // Bit-exact BC1 DXT1 index mapping: 0=p0, 1=p1, 2=p2, 3=p3
+                    uint idx = (d0 == m) ? 0u : ((d1 == m) ? 1u : ((d2 == m) ? 2u : 3u));
+                    cbits |= (idx << (i * 2u));
+                }
+            }
+        }
+    }
+
+    uint cword0 = c0 | (c1 << 16);
+    uint bidx = by * pc.wb + bx;
+    if (pc.fmt == 9u || pc.fmt == 10u) {
+        dst[bidx * 2u + 0u] = cword0;
+        dst[bidx * 2u + 1u] = cbits;
+        return;
+    }
+
+    uint aw0 = 0u;
+    uint aw1 = 0u;
+    if (pc.fmt == 11u) {
+        for (uint i = 0u; i < 8u; ++i) {
+            uint q0 = uint(round(px[i].a * 15.0));
+            uint q1 = uint(round(px[i + 8u].a * 15.0));
+            aw0 |= (q0 & 15u) << (i * 4u);
+            aw1 |= (q1 & 15u) << (i * 4u);
+        }
+    } else {
+        float amin = 1.0, amax = 0.0;
+        for (uint i = 0u; i < 16u; ++i) {
+            amin = min(amin, px[i].a);
+            amax = max(amax, px[i].a);
+        }
+        uint a0i = uint(round(amax * 255.0));
+        uint a1i = uint(round(amin * 255.0));
+        aw0 = a0i | (a1i << 8);
+        if (a0i > a1i) {
+            float a0 = float(a0i) / 255.0;
+            float a1 = float(a1i) / 255.0;
+            float scale = 7.0 / max(a0 - a1, 1e-5);
+            for (uint i = 0u; i < 16u; ++i) {
+                uint q = uint(clamp(round((a0 - px[i].a) * scale), 0.0, 7.0));
+                // ramp: 0=a0, 2=(6a0+a1)/7 ... 7=(a0+6a1)/7, 1=a1
+                uint idx = (q == 0u) ? 0u : ((q == 7u) ? 1u : (q + 1u));
+                if (i < 5u) aw0 |= idx << (16u + i * 3u);
+                else if (i == 5u) { aw0 |= (idx & 1u) << 31u; aw1 |= (idx >> 1u); }
+                else aw1 |= idx << ((i - 6u) * 3u + 2u);
+            }
+        }
+    }
+
+    dst[bidx * 4u + 0u] = aw0;
+    dst[bidx * 4u + 1u] = aw1;
+    dst[bidx * 4u + 2u] = cword0;
+    dst[bidx * 4u + 3u] = cbits;
+}

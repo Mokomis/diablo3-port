@@ -1,0 +1,125 @@
+#version 450
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(push_constant) uniform PC {
+    uint width;
+    uint height;
+    uint num_feat;
+    uint w_off4; // f16vec4 offset of layer weights
+    uint b_off4; // f16vec4 offset of layer bias
+    uint p_off4; // f16vec4 offset of layer PReLU
+} pc;
+
+layout(std430, set = 0, binding = 0) readonly buffer Weights { f16vec4 w[]; };
+layout(std430, set = 0, binding = 1) readonly buffer InFeat { f16vec4 fin[]; };
+layout(std430, set = 0, binding = 2) writeonly buffer OutFeat { f16vec4 fout[]; };
+
+// 8x8 workgroup x 2x2 pixels = 16x16 tile -> 18x18 x 8ch (5,184 bytes)
+shared f16vec4 tile0[18][18];
+shared f16vec4 tile1[18][18];
+
+void main() {
+    uint lx = gl_LocalInvocationID.x;
+    uint ly = gl_LocalInvocationID.y;
+    uint chunk = gl_GlobalInvocationID.z; // computes 8 output channels (2 x f16vec4)
+    uint oc_base = chunk * 8u;
+    uint px = gl_WorkGroupID.x * 16u + lx * 2u;
+    uint py = gl_WorkGroupID.y * 16u + ly * 2u;
+    bool active_thr = (px < pc.width && py < pc.height) && (oc_base < pc.num_feat);
+
+    int gx0 = int(gl_WorkGroupID.x * 16u) - 1;
+    int gy0 = int(gl_WorkGroupID.y * 16u) - 1;
+    uint tid = ly * 8u + lx;
+    uint fs = pc.num_feat >> 2;
+
+    f16vec4 bias0 = w[pc.b_off4 + chunk * 2u + 0u];
+    f16vec4 bias1 = w[pc.b_off4 + chunk * 2u + 1u];
+    f16vec4 a00 = bias0, a01 = bias0, a10 = bias0, a11 = bias0;
+    f16vec4 b00 = bias1, b01 = bias1, b10 = bias1, b11 = bias1;
+
+    uint oc_w_stride4 = 9u * fs;
+    uint bx = lx * 2u;
+    uint by = ly * 2u;
+
+    for (uint ig = 0u; ig < fs; ig += 2u) {
+        for (uint k = tid; k < 324u; k += 64u) {
+            uint ty = k / 18u;
+            uint tx = k % 18u;
+            int ix = gx0 + int(tx);
+            int iy = gy0 + int(ty);
+            f16vec4 v0 = f16vec4(0.0hf);
+            f16vec4 v1 = f16vec4(0.0hf);
+            if (ix >= 0 && ix < int(pc.width) && iy >= 0 && iy < int(pc.height)) {
+                uint p = (uint(iy) * pc.width + uint(ix)) * fs + ig;
+                v0 = fin[p + 0u];
+                v1 = fin[p + 1u];
+            }
+            tile0[ty][tx] = v0;
+            tile1[ty][tx] = v1;
+        }
+        barrier();
+
+        if (active_thr) {
+            for (uint ky = 0u; ky < 3u; ++ky) {
+                for (uint kx = 0u; kx < 3u; ++kx) {
+                    f16vec4 x00_0 = tile0[by + ky + 0u][bx + kx + 0u];
+                    f16vec4 x01_0 = tile0[by + ky + 0u][bx + kx + 1u];
+                    f16vec4 x10_0 = tile0[by + ky + 1u][bx + kx + 0u];
+                    f16vec4 x11_0 = tile0[by + ky + 1u][bx + kx + 1u];
+
+                    f16vec4 x00_1 = tile1[by + ky + 0u][bx + kx + 0u];
+                    f16vec4 x01_1 = tile1[by + ky + 0u][bx + kx + 1u];
+                    f16vec4 x10_1 = tile1[by + ky + 1u][bx + kx + 0u];
+                    f16vec4 x11_1 = tile1[by + ky + 1u][bx + kx + 1u];
+
+                    uint tap_off = (ky * 3u + kx) * fs + ig;
+                    for (uint q = 0u; q < 4u; ++q) {
+                        uint wi0 = pc.w_off4 + (oc_base + 0u + q) * oc_w_stride4 + tap_off;
+                        f16vec4 w0_a = w[wi0 + 0u];
+                        f16vec4 w0_b = w[wi0 + 1u];
+                        a00[q] += dot(x00_0, w0_a) + dot(x00_1, w0_b);
+                        a01[q] += dot(x01_0, w0_a) + dot(x01_1, w0_b);
+                        a10[q] += dot(x10_0, w0_a) + dot(x10_1, w0_b);
+                        a11[q] += dot(x11_0, w0_a) + dot(x11_1, w0_b);
+
+                        uint wi1 = pc.w_off4 + (oc_base + 4u + q) * oc_w_stride4 + tap_off;
+                        f16vec4 w1_a = w[wi1 + 0u];
+                        f16vec4 w1_b = w[wi1 + 1u];
+                        b00[q] += dot(x00_0, w1_a) + dot(x00_1, w1_b);
+                        b01[q] += dot(x01_0, w1_a) + dot(x01_1, w1_b);
+                        b10[q] += dot(x10_0, w1_a) + dot(x10_1, w1_b);
+                        b11[q] += dot(x11_0, w1_a) + dot(x11_1, w1_b);
+                    }
+                }
+            }
+        }
+        barrier();
+    }
+
+    if (oc_base >= pc.num_feat) return;
+    f16vec4 s0 = w[pc.p_off4 + chunk * 2u + 0u];
+    f16vec4 s1 = w[pc.p_off4 + chunk * 2u + 1u];
+
+    if (px < pc.width && py < pc.height) {
+        uint op = (py * pc.width + px) * fs + chunk * 2u;
+        fout[op + 0u] = mix(a00 * s0, a00, greaterThanEqual(a00, f16vec4(0.0hf)));
+        fout[op + 1u] = mix(b00 * s1, b00, greaterThanEqual(b00, f16vec4(0.0hf)));
+    }
+    if (px + 1u < pc.width && py < pc.height) {
+        uint op = (py * pc.width + (px + 1u)) * fs + chunk * 2u;
+        fout[op + 0u] = mix(a01 * s0, a01, greaterThanEqual(a01, f16vec4(0.0hf)));
+        fout[op + 1u] = mix(b01 * s1, b01, greaterThanEqual(b01, f16vec4(0.0hf)));
+    }
+    if (px < pc.width && py + 1u < pc.height) {
+        uint op = ((py + 1u) * pc.width + px) * fs + chunk * 2u;
+        fout[op + 0u] = mix(a10 * s0, a10, greaterThanEqual(a10, f16vec4(0.0hf)));
+        fout[op + 1u] = mix(b10 * s1, b10, greaterThanEqual(b10, f16vec4(0.0hf)));
+    }
+    if (px + 1u < pc.width && py + 1u < pc.height) {
+        uint op = ((py + 1u) * pc.width + (px + 1u)) * fs + chunk * 2u;
+        fout[op + 0u] = mix(a11 * s0, a11, greaterThanEqual(a11, f16vec4(0.0hf)));
+        fout[op + 1u] = mix(b11 * s1, b11, greaterThanEqual(b11, f16vec4(0.0hf)));
+    }
+}

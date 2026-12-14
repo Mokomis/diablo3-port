@@ -1,0 +1,95 @@
+#version 450
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(push_constant) uniform PC {
+    uint width;
+    uint height;
+    uint num_feat;
+    uint w_off4; // f16vec4 offset of w0
+    uint b_off4; // f16vec4 offset of b0
+    uint p_off4; // f16vec4 offset of p0
+} pc;
+
+layout(std430, set = 0, binding = 0) readonly buffer Weights { f16vec4 w[]; };
+layout(std430, set = 0, binding = 1) readonly buffer InImg { f16vec4 img[]; };
+layout(std430, set = 0, binding = 2) writeonly buffer OutFeat { f16vec4 feat[]; };
+
+// 8x8 workgroup x 2x2 pixels = 16x16 output tile -> 18x18 input tile (2,592 bytes)
+shared f16vec4 tile[18][18];
+
+void main() {
+    uint lx = gl_LocalInvocationID.x;
+    uint ly = gl_LocalInvocationID.y;
+    int gx0 = int(gl_WorkGroupID.x * 16u) - 1;
+    int gy0 = int(gl_WorkGroupID.y * 16u) - 1;
+
+    uint tid = ly * 8u + lx;
+    for (uint k = tid; k < 324u; k += 64u) {
+        uint ty = k / 18u;
+        uint tx = k % 18u;
+        int ix = gx0 + int(tx);
+        int iy = gy0 + int(ty);
+        f16vec4 p = f16vec4(0.0hf);
+        if (ix >= 0 && ix < int(pc.width) && iy >= 0 && iy < int(pc.height)) {
+            p = img[uint(iy) * pc.width + uint(ix)];
+            p.w = 0.0hf;
+        }
+        tile[ty][tx] = p;
+    }
+    barrier();
+
+    uint cg = gl_GlobalInvocationID.z; // computes 4 output channels (1 f16vec4)
+    uint oc_base = cg * 4u;
+    if (oc_base >= pc.num_feat) return;
+
+    uint px = gl_WorkGroupID.x * 16u + lx * 2u;
+    uint py = gl_WorkGroupID.y * 16u + ly * 2u;
+    if (px >= pc.width && py >= pc.height) return;
+
+    f16vec4 bias = w[pc.b_off4 + cg];
+    f16vec4 slope = w[pc.p_off4 + cg];
+    f16vec4 a00 = bias, a01 = bias, a10 = bias, a11 = bias;
+
+    uint bx = lx * 2u;
+    uint by = ly * 2u;
+
+    for (uint ky = 0u; ky < 3u; ++ky) {
+        for (uint kx = 0u; kx < 3u; ++kx) {
+            uint tap = ky * 3u + kx;
+            f16vec4 wc0 = w[pc.w_off4 + (oc_base + 0u) * 9u + tap];
+            f16vec4 wc1 = w[pc.w_off4 + (oc_base + 1u) * 9u + tap];
+            f16vec4 wc2 = w[pc.w_off4 + (oc_base + 2u) * 9u + tap];
+            f16vec4 wc3 = w[pc.w_off4 + (oc_base + 3u) * 9u + tap];
+
+            f16vec4 x00 = tile[by + ky + 0u][bx + kx + 0u];
+            f16vec4 x01 = tile[by + ky + 0u][bx + kx + 1u];
+            f16vec4 x10 = tile[by + ky + 1u][bx + kx + 0u];
+            f16vec4 x11 = tile[by + ky + 1u][bx + kx + 1u];
+
+            a00 += f16vec4(dot(x00, wc0), dot(x00, wc1), dot(x00, wc2), dot(x00, wc3));
+            a01 += f16vec4(dot(x01, wc0), dot(x01, wc1), dot(x01, wc2), dot(x01, wc3));
+            a10 += f16vec4(dot(x10, wc0), dot(x10, wc1), dot(x10, wc2), dot(x10, wc3));
+            a11 += f16vec4(dot(x11, wc0), dot(x11, wc1), dot(x11, wc2), dot(x11, wc3));
+        }
+    }
+
+    uint fs = pc.num_feat >> 2;
+    if (px < pc.width && py < pc.height) {
+        a00 = mix(a00 * slope, a00, greaterThanEqual(a00, f16vec4(0.0hf)));
+        feat[(py * pc.width + px) * fs + cg] = a00;
+    }
+    if (px + 1u < pc.width && py < pc.height) {
+        a01 = mix(a01 * slope, a01, greaterThanEqual(a01, f16vec4(0.0hf)));
+        feat[(py * pc.width + (px + 1u)) * fs + cg] = a01;
+    }
+    if (px < pc.width && py + 1u < pc.height) {
+        a10 = mix(a10 * slope, a10, greaterThanEqual(a10, f16vec4(0.0hf)));
+        feat[((py + 1u) * pc.width + px) * fs + cg] = a10;
+    }
+    if (px + 1u < pc.width && py + 1u < pc.height) {
+        a11 = mix(a11 * slope, a11, greaterThanEqual(a11, f16vec4(0.0hf)));
+        feat[((py + 1u) * pc.width + (px + 1u)) * fs + cg] = a11;
+    }
+}

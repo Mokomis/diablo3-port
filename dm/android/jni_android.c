@@ -994,10 +994,11 @@ JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeCpuCores(JNIEnv *
 // [D3] Gear "Anisotropic filtering" (0 off / 4 = x4; xbg_game.cpp namespace aniso) and "Upscale" (0 off / 1 auto; vulkan_present.cpp
 // namespace upscale), both live: the engine applies the level at its next present, the presenter rebuilds its swapchain at the next
 // present; the next start reads DM_GFX_ANISO / DM_GFX_UPSCALE (DmActivity.applyDoomSettings).
-void xbg_set_aniso(int level); void dm_present_set_upscale(int mode); void xbg_set_lod_bias(int tenths);
+void xbg_set_aniso(int level); void dm_present_set_upscale(int mode); void xbg_set_lod_bias(int tenths); void dm_present_set_grade(int mode);
 JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeSetAniso(JNIEnv *env, jclass cls, jint level) { (void)env; (void)cls; LOG("[java] gear: anisotropic filtering %d", (int)level); xbg_set_aniso(level); }
 JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeSetLodBias(JNIEnv *env, jclass cls, jint tenths) { (void)env; (void)cls; LOG("[java] gear: texture LOD bias %.1f", (int)tenths / 10.0); xbg_set_lod_bias((int)tenths); }
 JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeSetUpscale(JNIEnv *env, jclass cls, jint mode) { (void)env; (void)cls; LOG("[java] gear: upscale %d", (int)mode); dm_present_set_upscale(mode); }
+JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeSetGrade(JNIEnv *env, jclass cls, jint mode) { (void)env; (void)cls; LOG("[java] gear: OLED grade %d", (int)mode); dm_present_set_grade((int)mode); }
 // [D3] Gear "Dynamic resolution" (on = the game's own DRS, off = always full resolution; hle_d3_drs.c), live; the next start reads
 // DM_D3_DRS (DmActivity.applyDoomSettings)
 #ifdef DM_GAME_D3
@@ -1006,6 +1007,44 @@ JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeSetD3Drs(JNIEnv *
 // [D3] Gear "Camera zoom-out" 100..140 % (hle_d3_zoom.c, issue #31), live while the slider moves; the next start reads DM_D3_ZOOM
 void dm_d3_zoom_set(int pct);
 JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeSetD3Zoom(JNIEnv *env, jclass cls, jint pct) { (void)env; (void)cls; dm_d3_zoom_set((int)pct); }
+// [D3] On-device 2x AI HD texture pack builder (d3_hdtex.c + d3_hdtex_vk.cpp)
+#include "../host/d3_hdtex.h"
+JNIEXPORT jint JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeHdTexStart(JNIEnv *env, jclass cls, jstring romfs, jstring weights, jint preset) {
+    (void)cls;
+    const char *r = romfs ? (*env)->GetStringUTFChars(env, romfs, NULL) : NULL;
+    const char *w = weights ? (*env)->GetStringUTFChars(env, weights, NULL) : NULL;
+    int rc = d3_hdtex_start(r, w, (int)preset);
+    if (r) (*env)->ReleaseStringUTFChars(env, romfs, r);
+    if (w) (*env)->ReleaseStringUTFChars(env, weights, w);
+    return rc;
+}
+JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeHdTexCancel(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls; d3_hdtex_cancel();
+}
+JNIEXPORT jstring JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeHdTexStatus(JNIEnv *env, jclass cls) {
+    (void)cls; char buf[320]; d3_hdtex_status(buf, sizeof buf); return (*env)->NewStringUTF(env, buf);
+}
+JNIEXPORT jint JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeHdTexSetEnabled(JNIEnv *env, jclass cls, jstring romfs, jboolean on) {
+    (void)cls;
+    const char *r = romfs ? (*env)->GetStringUTFChars(env, romfs, NULL) : NULL;
+    int rc = d3_hdtex_set_enabled(r, on ? 1 : 0);
+    if (r) (*env)->ReleaseStringUTFChars(env, romfs, r);
+    return rc;
+}
+JNIEXPORT jint JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeHdTexClear(JNIEnv *env, jclass cls, jstring romfs) {
+    (void)cls;
+    const char *r = romfs ? (*env)->GetStringUTFChars(env, romfs, NULL) : NULL;
+    int rc = d3_hdtex_clear(r);
+    if (r) (*env)->ReleaseStringUTFChars(env, romfs, r);
+    return rc;
+}
+JNIEXPORT jstring JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeHdTexPackInfo(JNIEnv *env, jclass cls, jstring romfs) {
+    (void)cls;
+    const char *r = romfs ? (*env)->GetStringUTFChars(env, romfs, NULL) : NULL;
+    char buf[128]; d3_hdtex_pack_info(r, buf, sizeof buf);
+    if (r) (*env)->ReleaseStringUTFChars(env, romfs, r);
+    return (*env)->NewStringUTF(env, buf);
+}
 #endif
 JNIEXPORT jint JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeOpmode(JNIEnv *env, jclass cls) { (void)env; (void)cls; return dm_opmode(); }
 JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeSetOpmode(JNIEnv *env, jclass cls, jint m) { (void)env; (void)cls; dm_set_opmode(m ? 1 : 0); }

@@ -1,0 +1,68 @@
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D src;
+layout(binding = 1, rgba8) uniform writeonly image2D dst;
+layout(push_constant) uniform Push { ivec2 size; int mode; } pc;
+
+vec3 at(ivec2 p) {
+    return texelFetch(src, clamp(p, ivec2(0), pc.size - 1), 0).rgb;
+}
+
+// Interleaved gradient noise [0, 1)
+float ign(ivec2 p) {
+    return fract(52.9829189 * fract(dot(vec2(p), vec2(0.06711056, 0.00583715))));
+}
+
+vec3 deband(ivec2 p, vec3 c, float n) {
+    float r = 2.0 + 4.0 * n;
+    ivec2 d1 = ivec2(int(round(r)), int(round(r * 0.5)));
+    ivec2 d2 = ivec2(-d1.y, d1.x);
+    vec3 avg = 0.25 * (at(p + d1) + at(p - d1) + at(p + d2) + at(p - d2));
+    vec3 diff = abs(avg - c);
+    float m = max(diff.r, max(diff.g, diff.b));
+    // Smoothly blend only on near-flat gradients (< 3/255) so edges and UI stay sharp
+    float w = smoothstep(3.5 / 255.0, 0.5 / 255.0, m);
+    vec3 outc = mix(c, avg, w * 0.75);
+    outc += (n - 0.5) / 255.0;
+    return clamp(outc, 0.0, 1.0);
+}
+
+vec3 vibrance(vec3 c, float amount) {
+    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float mx = max(c.r, max(c.g, c.b));
+    float mn = min(c.r, min(c.g, c.b));
+    float sat = mx - mn;
+    float amt = amount * (1.0 - clamp(sat * 0.95, 0.0, 0.75));
+    return clamp(mix(vec3(l), c, 1.0 + amt), 0.0, 1.0);
+}
+
+vec3 aces_approx(vec3 x) {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, pc.size))) return;
+
+    float n = ign(p);
+    vec3 c = deband(p, at(p), n);
+
+    if (pc.mode == 1) {
+        // OLED Rich: deeper OLED black-floor toe + punchy S-contrast + +30% vibrance
+        vec3 toe = smoothstep(vec3(0.0), vec3(0.085), c);
+        c = mix(c * 0.72, c, toe);
+        vec3 sc = c * c * (3.0 - 2.0 * c);
+        c = mix(c, sc, 0.28);
+        c = vibrance(c, 0.30);
+    } else if (pc.mode >= 2) {
+        // Filmic ACES: true linear-light ACES cinema curve (85% blend), inky shadow rolloff, smooth highlight compression, +20% color depth
+        vec3 lin = pow(max(c, vec3(0.0)), vec3(2.2));
+        lin = pow(lin, vec3(1.10));
+        vec3 film = aces_approx(lin * 1.05);
+        lin = mix(lin, film, 0.85);
+        c = pow(clamp(lin, 0.0, 1.0), vec3(1.0 / 2.2));
+        c = vibrance(c, 0.20);
+    }
+
+    imageStore(dst, p, vec4(clamp(c, 0.0, 1.0), 1.0));
+}

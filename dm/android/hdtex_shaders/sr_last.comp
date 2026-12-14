@@ -1,0 +1,137 @@
+#version 450
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(push_constant) uniform PC {
+    uint width;
+    uint height;
+    uint num_feat;
+    uint w_off4; // f16vec4 offset of w_last
+    uint b_off4; // f16vec4 offset of b_last
+} pc;
+
+layout(std430, set = 0, binding = 0) readonly buffer Weights { f16vec4 w[]; };
+layout(std430, set = 0, binding = 1) readonly buffer InFeat { f16vec4 fin[]; };
+layout(std430, set = 0, binding = 2) readonly buffer InImg { f16vec4 img[]; };
+layout(std430, set = 0, binding = 3) writeonly buffer OutImg { f16vec4 dst[]; };
+
+shared f16vec4 tile0[18][18];
+shared f16vec4 tile1[18][18];
+
+void write_2x2(uint gx, uint gy, f16vec4 rq, f16vec4 gq, f16vec4 bq) {
+    if (gx >= pc.width || gy >= pc.height) return;
+    f16vec3 base_rgb = img[gy * pc.width + gx].xyz;
+    uint out_w = pc.width * 2u;
+    for (uint dy = 0u; dy < 2u; ++dy) {
+        for (uint dx = 0u; dx < 2u; ++dx) {
+            uint ox = gx * 2u + dx;
+            uint oy = gy * 2u + dy;
+            float sx = clamp((float(ox) + 0.5) * 0.5 - 0.5, 0.0, float(pc.width - 1u));
+            float sy = clamp((float(oy) + 0.5) * 0.5 - 0.5, 0.0, float(pc.height - 1u));
+            uint x0 = uint(floor(sx));
+            uint y0 = uint(floor(sy));
+            uint x1 = min(x0 + 1u, pc.width - 1u);
+            uint y1 = min(y0 + 1u, pc.height - 1u);
+            float fx = sx - float(x0);
+            float fy = sy - float(y0);
+            float a00 = float(img[y0 * pc.width + x0].w);
+            float a10 = float(img[y0 * pc.width + x1].w);
+            float a01 = float(img[y1 * pc.width + x0].w);
+            float a11 = float(img[y1 * pc.width + x1].w);
+            float16_t alpha = float16_t(clamp(mix(mix(a00, a10, fx), mix(a01, a11, fx), fy), 0.0, 1.0));
+            uint sub = dy * 2u + dx;
+            f16vec3 out_rgb = clamp(base_rgb + f16vec3(rq[sub], gq[sub], bq[sub]), f16vec3(0.0hf), f16vec3(1.0hf));
+            dst[oy * out_w + ox] = f16vec4(out_rgb, alpha);
+        }
+    }
+}
+
+void main() {
+    uint lx = gl_LocalInvocationID.x;
+    uint ly = gl_LocalInvocationID.y;
+    uint px = gl_WorkGroupID.x * 16u + lx * 2u;
+    uint py = gl_WorkGroupID.y * 16u + ly * 2u;
+    bool active_thr = (px < pc.width && py < pc.height);
+
+    int gx0 = int(gl_WorkGroupID.x * 16u) - 1;
+    int gy0 = int(gl_WorkGroupID.y * 16u) - 1;
+    uint tid = ly * 8u + lx;
+    uint fs = pc.num_feat >> 2;
+
+    f16vec4 rb = w[pc.b_off4 + 0u];
+    f16vec4 gb = w[pc.b_off4 + 1u];
+    f16vec4 bb = w[pc.b_off4 + 2u];
+    f16vec4 r00 = rb, r01 = rb, r10 = rb, r11 = rb;
+    f16vec4 g00 = gb, g01 = gb, g10 = gb, g11 = gb;
+    f16vec4 b00 = bb, b01 = bb, b10 = bb, b11 = bb;
+
+    uint oc_w_stride4 = 9u * fs;
+    uint bx = lx * 2u;
+    uint by = ly * 2u;
+
+    for (uint ig = 0u; ig < fs; ig += 2u) {
+        for (uint k = tid; k < 324u; k += 64u) {
+            uint ty = k / 18u;
+            uint tx = k % 18u;
+            int ix = gx0 + int(tx);
+            int iy = gy0 + int(ty);
+            f16vec4 v0 = f16vec4(0.0hf);
+            f16vec4 v1 = f16vec4(0.0hf);
+            if (ix >= 0 && ix < int(pc.width) && iy >= 0 && iy < int(pc.height)) {
+                uint p = (uint(iy) * pc.width + uint(ix)) * fs + ig;
+                v0 = fin[p + 0u];
+                v1 = fin[p + 1u];
+            }
+            tile0[ty][tx] = v0;
+            tile1[ty][tx] = v1;
+        }
+        barrier();
+
+        if (active_thr) {
+            for (uint ky = 0u; ky < 3u; ++ky) {
+                for (uint kx = 0u; kx < 3u; ++kx) {
+                    f16vec4 x00_0 = tile0[by + ky + 0u][bx + kx + 0u];
+                    f16vec4 x01_0 = tile0[by + ky + 0u][bx + kx + 1u];
+                    f16vec4 x10_0 = tile0[by + ky + 1u][bx + kx + 0u];
+                    f16vec4 x11_0 = tile0[by + ky + 1u][bx + kx + 1u];
+
+                    f16vec4 x00_1 = tile1[by + ky + 0u][bx + kx + 0u];
+                    f16vec4 x01_1 = tile1[by + ky + 0u][bx + kx + 1u];
+                    f16vec4 x10_1 = tile1[by + ky + 1u][bx + kx + 0u];
+                    f16vec4 x11_1 = tile1[by + ky + 1u][bx + kx + 1u];
+
+                    uint tap_off = (ky * 3u + kx) * fs + ig;
+                    for (uint q = 0u; q < 4u; ++q) {
+                        uint wr = pc.w_off4 + (0u + q) * oc_w_stride4 + tap_off;
+                        f16vec4 wra = w[wr + 0u], wrb = w[wr + 1u];
+                        r00[q] += dot(x00_0, wra) + dot(x00_1, wrb);
+                        r01[q] += dot(x01_0, wra) + dot(x01_1, wrb);
+                        r10[q] += dot(x10_0, wra) + dot(x10_1, wrb);
+                        r11[q] += dot(x11_0, wra) + dot(x11_1, wrb);
+
+                        uint wg = pc.w_off4 + (4u + q) * oc_w_stride4 + tap_off;
+                        f16vec4 wga = w[wg + 0u], wgb = w[wg + 1u];
+                        g00[q] += dot(x00_0, wga) + dot(x00_1, wgb);
+                        g01[q] += dot(x01_0, wga) + dot(x01_1, wgb);
+                        g10[q] += dot(x10_0, wga) + dot(x10_1, wgb);
+                        g11[q] += dot(x11_0, wga) + dot(x11_1, wgb);
+
+                        uint wb = pc.w_off4 + (8u + q) * oc_w_stride4 + tap_off;
+                        f16vec4 wba = w[wb + 0u], wbb = w[wb + 1u];
+                        b00[q] += dot(x00_0, wba) + dot(x00_1, wbb);
+                        b01[q] += dot(x01_0, wba) + dot(x01_1, wbb);
+                        b10[q] += dot(x10_0, wba) + dot(x10_1, wbb);
+                        b11[q] += dot(x11_0, wba) + dot(x11_1, wbb);
+                    }
+                }
+            }
+        }
+        barrier();
+    }
+
+    write_2x2(px + 0u, py + 0u, r00, g00, b00);
+    write_2x2(px + 1u, py + 0u, r01, g01, b01);
+    write_2x2(px + 0u, py + 1u, r10, g10, b10);
+    write_2x2(px + 1u, py + 1u, r11, g11, b11);
+}

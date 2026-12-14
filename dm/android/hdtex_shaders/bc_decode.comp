@@ -1,0 +1,93 @@
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(push_constant) uniform PC {
+    uint width;
+    uint height;
+    uint wb;
+    uint hb;
+    uint fmt; // 9/10=BC1, 11=BC2, 12=BC3
+} pc;
+
+layout(std430, set = 0, binding = 0) readonly buffer InBlocks { uint src[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer OutImage { uvec2 dst[]; };
+
+vec3 decode565(uint c) {
+    return vec3(float((c >> 11) & 31u) / 31.0,
+                float((c >> 5) & 63u) / 63.0,
+                float(c & 31u) / 31.0);
+}
+
+void main() {
+    uint x = gl_GlobalInvocationID.x;
+    uint y = gl_GlobalInvocationID.y;
+    if (x >= pc.width || y >= pc.height) return;
+
+    uint bx = x >> 2;
+    uint by = y >> 2;
+    uint bidx = by * pc.wb + bx;
+    uint pi = (y & 3u) * 4u + (x & 3u);
+
+    uint cword0;
+    uint cword1;
+    float alpha = 1.0;
+
+    if (pc.fmt == 9u || pc.fmt == 10u) {
+        cword0 = src[bidx * 2u + 0u];
+        cword1 = src[bidx * 2u + 1u];
+    } else {
+        uint aw0 = src[bidx * 4u + 0u];
+        uint aw1 = src[bidx * 4u + 1u];
+        cword0 = src[bidx * 4u + 2u];
+        cword1 = src[bidx * 4u + 3u];
+        if (pc.fmt == 11u) {
+            uint aw = (pi < 8u) ? aw0 : aw1;
+            uint nib = (aw >> ((pi & 7u) * 4u)) & 15u;
+            alpha = float(nib) / 15.0;
+        } else {
+            uint a0i = aw0 & 0xffu;
+            uint a1i = (aw0 >> 8) & 0xffu;
+            uint aidx;
+            if (pi < 5u) {
+                aidx = ((aw0 >> 16) >> (pi * 3u)) & 7u;
+            } else if (pi == 5u) {
+                aidx = ((aw0 >> 31) & 1u) | ((aw1 & 3u) << 1);
+            } else {
+                aidx = (aw1 >> ((pi - 6u) * 3u + 2u)) & 7u;
+            }
+            float a0 = float(a0i) / 255.0;
+            float a1 = float(a1i) / 255.0;
+            if (a0i > a1i) {
+                if (aidx == 0u) alpha = a0;
+                else if (aidx == 1u) alpha = a1;
+                else alpha = ((8.0 - float(aidx)) * a0 + (float(aidx) - 1.0) * a1) / 7.0;
+            } else {
+                if (aidx == 0u) alpha = a0;
+                else if (aidx == 1u) alpha = a1;
+                else if (aidx == 6u) alpha = 0.0;
+                else if (aidx == 7u) alpha = 1.0;
+                else alpha = ((6.0 - float(aidx)) * a0 + (float(aidx) - 1.0) * a1) / 5.0;
+            }
+        }
+    }
+
+    uint c0 = cword0 & 0xffffu;
+    uint c1 = cword0 >> 16;
+    vec3 p0 = decode565(c0);
+    vec3 p1 = decode565(c1);
+    uint ci = (cword1 >> (pi * 2u)) & 3u;
+    vec3 rgb;
+    if ((pc.fmt == 9u || pc.fmt == 10u) && c0 <= c1) {
+        if (ci == 0u) rgb = p0;
+        else if (ci == 1u) rgb = p1;
+        else if (ci == 2u) rgb = 0.5 * (p0 + p1);
+        else { rgb = vec3(0.0); alpha = 0.0; }
+    } else {
+        if (ci == 0u) rgb = p0;
+        else if (ci == 1u) rgb = p1;
+        else if (ci == 2u) rgb = (2.0 * p0 + p1) / 3.0;
+        else rgb = (p0 + 2.0 * p1) / 3.0;
+    }
+
+    dst[y * pc.width + x] = uvec2(packHalf2x16(rgb.xy), packHalf2x16(vec2(rgb.z, alpha)));
+}

@@ -16,7 +16,7 @@ PKG = 'org.diablo3.odin'
 JAVA_PKG = 'com.xiaoboluo.d2r'
 BASE = RUNTIME / 'Diablo3-Mobile-v0.2.27-arm64.apk'
 LIBDM = RUNTIME / 'build-arm64/libdm.so'
-REVISION = 6
+REVISION = 10
 VERSION_CODE = 10022700 + REVISION
 VERSION_NAME = f'0.2.27-odin.{REVISION}'
 OUT = ROOT / f'artifacts/D3-Odin-0.2.27-r{REVISION}.apk'
@@ -64,9 +64,12 @@ public final class BuildConfig {{
     with ZipFile(apk,'a',compression=ZIP_DEFLATED) as dest, ZipFile(BASE) as src:
         for p in d.glob('classes*.dex'): dest.write(p,p.name)
         dest.write(LIBDM,'lib/arm64-v8a/libdm.so')
+        local_assets = {p.relative_to(MAIN).as_posix(): p for p in (MAIN / 'assets').rglob('*') if p.is_file()} if (MAIN / 'assets').is_dir() else {}
         for entry in src.namelist():
-            if entry=='lib/arm64-v8a/libdm.so': continue
+            if entry=='lib/arm64-v8a/libdm.so' or entry in local_assets: continue
             if entry.startswith(('lib/arm64-v8a/','assets/')): dest.writestr(entry,src.read(entry))
+        for entry, path in local_assets.items():
+            dest.write(path, entry)
     run(BT/'zipalign','-f','4',apk,d/'aligned.apk')
     key=RUNTIME/'odin-local.p12'
     pw=RUNTIME/'odin-local.pass'
