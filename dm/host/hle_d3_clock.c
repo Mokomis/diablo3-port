@@ -16,6 +16,7 @@
 __attribute__((weak)) double dm_pace_cap_hz(void);
 __attribute__((weak)) double mtl_display_refresh(void);
 extern void d3_actor_time_tramp(void) __attribute__((weak));
+extern unsigned dm_d3_gfx_extra_mb;
 
 uint8_t *g_d3_clock_base = NULL;
 
@@ -34,7 +35,6 @@ static const uint32_t k_frame[4] = {0xd105c3ffu, 0x6d0d3befu, 0x6d0e33edu, 0x6d0
 static const uint32_t k_clock_now[2] = {0xa9bf7bfdu, 0x910003fdu};
 static const uint32_t k_actor_site[5] = {0x900074a8u, 0xf9442108u, 0xf9400908u, 0xbd423800u, 0xbd406102u};
 static const uint32_t k_shadow_orig = 0x321603f4u;   // mov w20, #0x400
-static const uint32_t k_heap_orig   = 0x52a2e813u;   // mov w19, #0x17400000
 static const uint32_t k_coop_orig   = 0xb9406000u;   // ldr w0, [x0, #0x60]
 
 typedef uint32_t (*frame_fn_t)(uint32_t game_t);
@@ -123,14 +123,20 @@ void dm_d3_clock_install(void) {
 
     const char *sh_env = getenv("DM_D3_SHADOWS");
     if (sh_env && atoi(sh_env) != 0) {
+        const uint32_t cur_hp = m->text_end >= CLK_GFX_HEAP + 4 ? *(const uint32_t *)(m->base + CLK_GFX_HEAP) : 0;
         if (m->text_end >= CLK_GFX_HEAP + 4 &&
             *(const uint32_t *)(m->base + CLK_SHADOW_SIZE) == k_shadow_orig &&
-            *(const uint32_t *)(m->base + CLK_GFX_HEAP) == k_heap_orig) {
+            (cur_hp & 0xffe0001fu) == 0x52a00013u) {
+            unsigned cur_mb = ((cur_hp >> 5) & 0xffffu) >> 4;
+            unsigned want_mb = cur_mb < 500u ? 500u : (cur_mb + 64u);
+            if (want_mb > 800u) want_mb = 800u;
+            want_mb = (want_mb + 15u) & ~15u;
             const uint32_t sh_w = 0x52810014u;   // mov w20, #0x800 (2048)
-            const uint32_t hp_w = 0x52a3e813u;   // mov w19, #0x1f400000 (500 MB)
+            const uint32_t hp_w = 0x52a00013u | (((want_mb << 4) & 0xffffu) << 5);
             if (!patch_words(m->base, CLK_SHADOW_SIZE, &sh_w, 1) &&
                 !patch_words(m->base, CLK_GFX_HEAP, &hp_w, 1)) {
-                LOG("[d3clock] sharper shadows: 2048 shadow map + 500 MB graphics heap");
+                dm_d3_gfx_extra_mb = want_mb > 372u ? want_mb - 372u : 0u;
+                LOG("[d3clock] sharper shadows: 2048 shadow map + %u MB graphics heap (was %u MB)", want_mb, cur_mb);
             } else {
                 LOG("【红】[d3clock] sharper shadows: mprotect RW failed");
             }

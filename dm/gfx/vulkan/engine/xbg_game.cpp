@@ -3204,6 +3204,38 @@ void quad_rewrite(std::vector<uint32_t> &words,uint32_t stage,const char *key,co
         xbg_logf("%s",line);
     }
 }
+#ifdef DM_GAME_D3
+// [D3] Console FXAA blur bypass (DM_D3_FXAA=0): Switch D3's post-FX FXAA shader (22e0cb8cba3b1d5a: single 2D sampled image,
+// 9 explicit-LOD taps, cb3[67] viewport clamp + 0.125 luma contrast threshold). Replacing the contrast check branch condition
+// with constant false takes the shader's built-in early-out path, outputting the exact DRS-clamped center sample (RGB + luma).
+void fxaa_bypass_rewrite(std::vector<uint32_t> &w,uint32_t stage,const char *key,const char *loader){
+    static std::atomic<int> mode{-1};
+    int m=mode.load(std::memory_order_relaxed);
+    if(m<0){const char *e=getenv("DM_D3_FXAA");int want=(e && atoi(e)==0)?1:0;mode.compare_exchange_strong(m,want);m=mode.load(std::memory_order_relaxed);}
+    if(!m || stage!=4 || w.size()<5)return;
+    uint32_t bool_id=0,false_id=0,int32_id=0,f32_id=0,sampled_count=0,expl_lod=0,prev_op=0;
+    bool has_67=false,has_0125=false;size_t first_bc=0;
+    for(size_t i=5;i<w.size();){
+        uint32_t n=w[i]>>16,op=w[i]&65535;if(!n||i+n>w.size())return;
+        if(op==20 && n==2)bool_id=w[i+1];
+        else if(op==21 && n>=4 && w[i+2]==32 && w[i+3]==1)int32_id=w[i+1];
+        else if(op==22 && n==3 && w[i+2]==32)f32_id=w[i+1];
+        else if(op==27 && n==3)++sampled_count;
+        else if(op==42 && n==3 && bool_id && w[i+1]==bool_id)false_id=w[i+2];
+        else if(op==43 && n==4){if(int32_id && w[i+1]==int32_id && w[i+3]==67)has_67=true;if(f32_id && w[i+1]==f32_id && w[i+3]==0x3e000000u)has_0125=true;}
+        else if(op==88)++expl_lod;
+        else if(op==250 && n>=4 && !first_bc && prev_op==247)first_bc=i;
+        prev_op=op;i+=n;
+    }
+    if(sampled_count==1 && expl_lod>=9 && has_67 && has_0125 && false_id && first_bc){
+        w[first_bc+1]=false_id;
+        static std::atomic<unsigned> told{0};
+        if(told.fetch_add(1,std::memory_order_relaxed)<4)xbg_logf("NVN D3 FXAA bypass: shader=%s loader=%s (DM_D3_FXAA=0)",key,loader);
+    }
+}
+#else
+inline void fxaa_bypass_rewrite(std::vector<uint32_t> &,uint32_t,const char *,const char *){}
+#endif
 // [DOOM] Subgroup operations where the device does not run them (xbg_spirv_lone.cpp): VkPhysicalDeviceSubgroupProperties
 // lists the stages and operation classes the driver supports (Adreno 750's Qualcomm driver: no geometry; Mali / older Adreno /
 // PowerVR: fewer). A module that needs more is rewritten so every invocation is a warp of one lane, instead of the fatal
@@ -3558,7 +3590,7 @@ Shader *load_shader(const void *control,const void *code=nullptr){
     // gfx-shader-reuse：预热线程已改写过这个着色器时直接取用；2 时照样改写，与取来的逐字比对。
     // gfx-shader-reuse: take the warm-up threads' rewrite of this shader when there is one; with 2, rewrite as well and compare word by word.
     std::vector<uint32_t> reused;const bool have_reused=shader_reuse && !ab_off("shreuse") && warm::take_rewritten(key,reused);
-    if(!have_reused || shader_reuse==2){quad_rewrite(words,h.stage,key.c_str(),"runtime");warp_rewrite(words,h.stage,key.c_str(),"runtime");tidy_rewrite(words);
+    if(!have_reused || shader_reuse==2){fxaa_bypass_rewrite(words,h.stage,key.c_str(),"runtime");quad_rewrite(words,h.stage,key.c_str(),"runtime");warp_rewrite(words,h.stage,key.c_str(),"runtime");tidy_rewrite(words);
         if(have_reused && reused!=words){++shader_reuse_mismatches;xbg_logf("NVN shader reuse MISMATCH %s stage=%u words=%zu/%zu",key.c_str(),h.stage,reused.size(),words.size());}}
     else words.swap(reused);
     if(have_reused)++shaders_reused;
@@ -3737,7 +3769,7 @@ VkShaderModule load_module(const std::string &key){
 #ifdef DM_GAME_ETERNAL
     {std::vector<xbg_shader_binding> bs(h.binding_count);if(h.binding_count)memcpy(bs.data(),b.data()+sizeof(h),bs.size()*sizeof(xbg_shader_binding));uint32_t mask=0;if(!bindless::rewrite(bs.data(),uint32_t(bs.size()),w,mask,key.c_str()))return VK_NULL_HANDLE;}
 #endif
-    gscull_rewrite(w,h.stage,key.c_str(),"warm");lone_rewrite(w,h.stage,key.c_str(),"warm");early_tests_rewrite(w,h.stage,key.c_str());invariant_rewrite(w,h.stage,key.c_str());gather_ext_rewrite(w,key.c_str());quad_rewrite(w,h.stage,key.c_str(),"warm");warp_rewrite(w,h.stage,key.c_str(),"warm");tidy_rewrite(w);
+    gscull_rewrite(w,h.stage,key.c_str(),"warm");lone_rewrite(w,h.stage,key.c_str(),"warm");early_tests_rewrite(w,h.stage,key.c_str());invariant_rewrite(w,h.stage,key.c_str());gather_ext_rewrite(w,key.c_str());fxaa_bypass_rewrite(w,h.stage,key.c_str(),"warm");quad_rewrite(w,h.stage,key.c_str(),"warm");warp_rewrite(w,h.stage,key.c_str(),"warm");tidy_rewrite(w);
     if(keep_rewritten){std::lock_guard<std::mutex> l(mu);rewritten.emplace(key,w);}
     if(!module_gap(w,h.stage).empty())return VK_NULL_HANDLE;   // [nonadreno] the device lacks a capability: the warm pipeline is not built
     VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};ci.codeSize=w.size()*4;ci.pCode=w.data();VkShaderModule m;if(vkCreateShaderModule(cfg.device,&ci,nullptr,&m)!=VK_SUCCESS)return VK_NULL_HANDLE;

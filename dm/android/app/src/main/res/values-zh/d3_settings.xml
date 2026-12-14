@@ -33,6 +33,11 @@
     <string name="d3_fps_note">30 帧更省电、发热更少。游戏本身以 60 帧运行（与 Switch 相同），因此不提供更高的上限。</string>
     <string name="d3_native_res">屏幕原生分辨率（实验性，适合高性能设备）</string>
     <string name="d3_native_res_note">游戏以屏幕自身的分辨率渲染（例如在 20:9 手机上用 2400×1080 代替 2000×900；上方显示的尺寸会随之变化）。画面清晰得多，但 GPU 负载约增加 40%（1440p 屏幕上更多）：帧率更低、发热更大。可能并非所有设备都支持；如果游戏运行异常，请关闭此项。</string>
+    <string name="d3_res_tier">渲染分辨率（实验性）</string>
+    <string name="d3_res_native">原生</string>
+    <string name="d3_res_tier_note">900p 为 Switch 底座模式；原生匹配屏幕短边（Odin 上为 1080p）；1200p / 1260p / 1440p 进行超采样以获得更干净的边缘（GPU 负载更高）。</string>
+    <string name="d3_fxaa">主机端 FXAA 模糊抗锯齿</string>
+    <string name="d3_fxaa_note">Switch 版后处理边缘模糊。关闭可获得更锐利、接近 PC 版的画质（推荐配合 16× 各向异性或超采样使用）。</string>
     <string name="d3_upscale">放大至屏幕</string>
     <string name="d3_upscale_auto">开启（AMD FSR 1）</string>
     <string name="d3_upscale_note">关闭：由系统将游戏画面拉伸到屏幕（较柔和）。自动：游戏使用保留边缘的滤镜（AMD FSR 1）自行缩放：边缘和文字更清晰，GPU 负载略增。可与锐化同时使用；开启屏幕原生分辨率时无需此项。</string>

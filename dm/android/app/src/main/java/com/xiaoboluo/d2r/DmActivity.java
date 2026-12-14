@@ -528,7 +528,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     static final int ASPECT_DEFAULT = 2;
     private int startedAspect = -1;   // the aspect mode the running game was started with (widened needs a restart)
     private boolean startedHandheld;  // [D3] the Switch mode the running game was started with (DM_OPMODE 0)
-    private boolean startedNative;    // [D3] native screen resolution the running game was started with (DM_D3_HEIGHT=native)
+    private int startedResTier;       // [D3] render resolution tier the running game was started with (DM_D3_HEIGHT)
     private int startedMpPads;        // [D3] local co-op controllers mode the running game was started with (DM_MP_PADS): 2 keeps the touch pad for player 1
     static final float[] LOOK_GAINS = {0.6f, 0.8f, 1.0f, 1.3f, 1.7f};
     static final String[] LOOK_LABELS = {"0.6", "0.8", "1.0", "1.3", "1.7"};
@@ -540,6 +540,14 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
 
     static final int[] D3_ANISO_LEVELS = {0, 4, 8, 16};
     static final int[] D3_LOD_TENTHS = {0, -5, -10};
+    static final int[] D3_RES_HEIGHTS = {900, 0, 1200, 1260, 1440};
+    private static int d3ResTier(SharedPreferences p) {
+        if (p.contains("d3_res_tier")) {
+            int t = p.getInt("d3_res_tier", 0);
+            return Math.max(0, Math.min(D3_RES_HEIGHTS.length - 1, t));
+        }
+        return p.getBoolean("d3_native_res", false) ? 1 : 0;
+    }
     private static int d3AnisoLevel(SharedPreferences p) {
         if (p.contains("d3_aniso_level")) {
             int lv = p.getInt("d3_aniso_level", 0);
@@ -561,6 +569,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
             SharedPreferences.Editor mode = prefs.edit()
                     .putBoolean("handheld", false)
                     .putBoolean("d3_native_res", true)
+                    .putInt("d3_res_tier", 1)
                     .putBoolean("d3_drs", false)
                     .putInt("d3_upscale", 0)
                     .putInt("fps_limit", 120);
@@ -603,10 +612,14 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
                 // to 4:3 on narrower ones), 3 = 4:3 (DM_D3_WIDE=4:3, 1200x900 with bars); next launch
                 startedAspect = p.getInt("aspect", 0);
                 if (startedAspect == 2) Os.setenv("DM_D3_WIDE", "1", true); else if (startedAspect == 3) Os.setenv("DM_D3_WIDE", "4:3", true); else Os.unsetenv("DM_D3_WIDE");
-                // Native screen resolution (experimental, gear checkbox "d3_native_res"): the game window's height = the screen's short side, the
-                // width keeps the picture shape (hle_d3.c DM_D3_HEIGHT=native); next launch
-                startedNative = p.getBoolean("d3_native_res", false);
-                if (startedNative) Os.setenv("DM_D3_HEIGHT", "native", true); else Os.unsetenv("DM_D3_HEIGHT");
+                // Render resolution tier (gear "d3_res_tier"): 900p, native, 1200p, 1260p, 1440p (hle_d3.c DM_D3_HEIGHT); next launch
+                startedResTier = d3ResTier(p);
+                int targetH = D3_RES_HEIGHTS[startedResTier];
+                if (startedResTier == 1) Os.setenv("DM_D3_HEIGHT", "native", true);
+                else if (targetH != 900) Os.setenv("DM_D3_HEIGHT", String.valueOf(targetH), true);
+                else Os.unsetenv("DM_D3_HEIGHT");
+                // Console FXAA blur bypass (xbg_game.cpp fxaa_bypass_rewrite, DM_D3_FXAA=0 disables); next launch
+                Os.setenv("DM_D3_FXAA", p.getBoolean("d3_fxaa", !ODIN) ? "1" : "0", true);
                 // Anisotropic filtering x4 (xbg_game.cpp namespace aniso, off by default: more texture reads, PowerVR drivers without it stay off) and
                 // upscale to the screen (vulkan_present.cpp namespace upscale: 0 = the compositor stretch, auto = FSR 1 (GSR dropped 15.11));
                 // both also switched live from the gear (nativeSetAniso / nativeSetUpscale)
@@ -1013,15 +1026,16 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     // DM_D3_WIDE=4:3) 1200x900; handheld (W x 4/5 rounded to 16) x 720. 2400x1080 -> 2000x900 / 1600x720, 2048x1536 -> 1200x900 / 960x720.
     // Native screen resolution (native, DM_D3_HEIGHT=native): height = the screen's short side (720..2160, even), width = that 900-high width
     // x height / 900 rounded to 16 (max 4096): 2400x1080 widescreen -> 2400x1080 / 1920x864, 16:9 -> 1920x1080.
-    static int[] d3RenderSize(int aspect, boolean handheld, int sw, int sh, boolean nativeRes) {
+    static int[] d3RenderSize(int aspect, boolean handheld, int sw, int sh, int resTier) {
         int w = 1600;
         if (aspect == 3) w = 1200;
         else if (aspect == 2 && sw > 0 && sh > 0 && (long) sw * 9 > (long) sh * 16) {
             long bw = Math.round(900.0 * sw / sh / 8) * 8; if (bw > 4096) bw = 4096;
             w = (int) Math.min(3200, (bw + 8) / 16 * 16);
         } else if (aspect == 2 && sw > 0 && sh > 0 && (long) sw * 9 < (long) sh * 16) w = (int) Math.max(1200, Math.round(900.0 * sw / sh / 16) * 16);
-        int h = 900;
-        if (nativeRes && sh >= 720 && sh <= 2160) { h = sh & ~1; w = (int) Math.min(4096, Math.round((double) w * h / 900.0 / 16) * 16); }
+        int reqH = D3_RES_HEIGHTS[Math.max(0, Math.min(D3_RES_HEIGHTS.length - 1, resTier))];
+        int h = reqH == 0 ? ((sh >= 720 && sh <= 2160) ? (sh & ~1) : 900) : reqH;
+        if (h != 900) { w = (int) Math.min(4096, Math.round((double) w * h / 900.0 / 16) * 16); }
         if (w == 1600 && h == 900) return handheld ? new int[] {1280, 720} : new int[] {1600, 900};
         return handheld ? new int[] {(w * 4 / 5 + 8) / 16 * 16, (h * 4 / 5 + 4) / 8 * 8} : new int[] {w, h};
     }
@@ -1036,11 +1050,11 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     int[] d3RenderSize() {
         if (startedAspect < 0) return null;
         int[] sc = screenSize();
-        return d3RenderSize(startedAspect, startedHandheld, sc[0], sc[1], startedNative);
+        return d3RenderSize(startedAspect, startedHandheld, sc[0], sc[1], startedResTier);
     }
     SurfaceView gameSurface() { return view; }
-    private void d3ModeLabels(RadioGroup modeG, android.content.Context ui, int aspect, boolean nativeRes) {
-        int[] sc = screenSize(), dk = d3RenderSize(aspect, false, sc[0], sc[1], nativeRes), hh = d3RenderSize(aspect, true, sc[0], sc[1], nativeRes);
+    private void d3ModeLabels(RadioGroup modeG, android.content.Context ui, int aspect, int resTier) {
+        int[] sc = screenSize(), dk = d3RenderSize(aspect, false, sc[0], sc[1], resTier), hh = d3RenderSize(aspect, true, sc[0], sc[1], resTier);
         ((RadioButton) modeG.getChildAt(0)).setText(ui.getString(R.string.d3_mode_docked, dk[0] + "×" + dk[1]));
         ((RadioButton) modeG.getChildAt(1)).setText(ui.getString(R.string.d3_mode_handheld, hh[0] + "×" + hh[1]));
     }
@@ -1083,16 +1097,17 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
             heading(box, when(ui, R.string.d3_mode, false));
             RadioGroup modeG = radios(box, new String[] {"", ""}, 1000, p.getBoolean("handheld", false) ? 1 : 0, false);
             note(box, ui.getString(R.string.d3_mode_note));
-            // Native screen resolution (experimental, DM_D3_HEIGHT=native): the labels above show the size it gives
-            CheckBox nativeC = new CheckBox(this); nativeC.setText(when(ui, R.string.d3_native_res, false)); nativeC.setChecked(p.getBoolean("d3_native_res", false)); box.addView(nativeC);
-            note(box, ui.getString(R.string.d3_native_res_note));
-            d3ModeLabels(modeG, ui, p.getInt("aspect", 0), nativeC.isChecked());   // the size the next launch renders at (widescreen: the screen's aspect)
+            // Render resolution tier (hle_d3.c DM_D3_HEIGHT): 900p / Native / 1200p / 1260p / 1440p; next launch
+            heading(box, when(ui, R.string.d3_res_tier, false));
+            RadioGroup resG = radios(box, new String[] {"900p", ui.getString(R.string.d3_res_native), "1200p", "1260p", "1440p"}, 8800, d3ResTier(p), true);
+            note(box, ui.getString(R.string.d3_res_tier_note));
+            d3ModeLabels(modeG, ui, p.getInt("aspect", 0), d3ResTier(p));   // the size the next launch renders at
             heading(box, when(ui, R.string.d3_aspect, true));
             RadioGroup aspG = radios(box, new String[] {ui.getString(R.string.d3_aspect_bars), ui.getString(R.string.d3_aspect_stretch), ui.getString(R.string.d3_aspect_wide), ui.getString(R.string.d3_aspect_43)}, 8000, p.getInt("aspect", 0), false);
             note(box, ui.getString(R.string.d3_aspect_wide_note));
             CheckBox stretchL = new CheckBox(this); stretchL.setText(when(ui, R.string.d3_stretch_loading, false)); stretchL.setChecked(p.getBoolean("d3_stretch_loading", true)); box.addView(stretchL);
-            aspG.setOnCheckedChangeListener((g, id) -> d3ModeLabels(modeG, ui, id - 8000, nativeC.isChecked()));
-            nativeC.setOnCheckedChangeListener((c, on) -> d3ModeLabels(modeG, ui, picked(aspG, 8000, 4), on));
+            aspG.setOnCheckedChangeListener((g, id) -> d3ModeLabels(modeG, ui, id - 8000, picked(resG, 8800, D3_RES_HEIGHTS.length)));
+            resG.setOnCheckedChangeListener((g, id) -> d3ModeLabels(modeG, ui, picked(aspG, 8000, 4), id - 8800));
             heading(box, when(ui, R.string.d3_sharpen, false));
             RadioGroup sh = radios(box, texts(ui, D3_SHARPEN_LABELS), 2000, p.getInt("sharpen", 0), true);
             // Upscale to the screen (vulkan_present.cpp namespace upscale): off = the compositor stretch, auto = FSR 1 (GSR dropped 15.11); live
@@ -1109,9 +1124,12 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
             int lodAt = indexOf(D3_LOD_TENTHS, d3LodTenths(p));
             RadioGroup lodG = radios(box, new String[] {ui.getString(R.string.d3_off), "-0.5", "-1.0"}, 8700, lodAt < 0 ? 0 : lodAt, true);
             note(box, ui.getString(R.string.d3_lod_bias_note));
-            // Sharper shadows (2048x2048 shadow map + 500 MB graphics heap, hle_d3_clock.c DM_D3_SHADOWS); next launch
+            // Sharper shadows (2048x2048 shadow map + graphics heap expansion, hle_d3_clock.c DM_D3_SHADOWS); next launch
             CheckBox shadowC = new CheckBox(this); shadowC.setText(when(ui, R.string.d3_shadows, false)); shadowC.setChecked(p.getBoolean("d3_shadows", false)); box.addView(shadowC);
             note(box, ui.getString(R.string.d3_shadows_note));
+            // Console FXAA blur filter (xbg_game.cpp DM_D3_FXAA); next launch
+            CheckBox fxaaC = new CheckBox(this); fxaaC.setText(when(ui, R.string.d3_fxaa, false)); fxaaC.setChecked(p.getBoolean("d3_fxaa", !ODIN)); box.addView(fxaaC);
+            note(box, ui.getString(R.string.d3_fxaa_note));
             // The game's dynamic resolution (hle_d3_drs.c DM_D3_DRS); live
             CheckBox drsC = new CheckBox(this); drsC.setText(when(ui, R.string.d3_drs, true)); drsC.setChecked(p.getBoolean("d3_drs", true)); box.addView(drsC);
             note(box, ui.getString(R.string.d3_drs_note));
@@ -1237,15 +1255,16 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
             Runnable save = () -> {
                 final int anisoLv = D3_ANISO_LEVELS[picked(anisoG, 8600, D3_ANISO_LEVELS.length)];
                 final int lodTenths = D3_LOD_TENTHS[picked(lodG, 8700, D3_LOD_TENTHS.length)];
+                final int resTier = picked(resG, 8800, D3_RES_HEIGHTS.length);
                 p.edit().putString("ui_lang", D3_UI_LANGS[picked(uiG, 9100, D3_UI_LANGS.length)]).putString("lang", D3_LANG_CODES[picked(langG, 5000, D3_LANG_CODES.length)])
                     .putBoolean("handheld", picked(modeG, 1000, 2) == 1).putInt("aspect", picked(aspG, 8000, 4))
                     .putInt("sharpen", picked(sh, 2000, SHARPEN_STOPS.length)).putInt("fps_limit", D3_FPS_LIMITS[picked(fpsLim, 8500, D3_FPS_LIMITS.length)])
                     .putString("driver", driverPicked(drvNames, drvG)).putBoolean("rumble", rumble.isChecked())
                     .putBoolean("d3_stretch_loading", stretchL.isChecked()).putBoolean("d3_logs", logsC.isChecked())
                     .putInt("mp_pads", picked(mpG, 9400, 3)).putBoolean("mp_lan", lanC.isChecked()).putInt("cpu_cores", picked(cpuG, 9500, D3_CPU_MODES.length))
-                    .putBoolean("d3_native_res", nativeC.isChecked()).putInt("d3_upscale", picked(upG, 9600, 2))
+                    .putInt("d3_res_tier", resTier).putBoolean("d3_native_res", resTier != 0).putInt("d3_upscale", picked(upG, 9600, 2))
                     .putInt("d3_aniso_level", anisoLv).putBoolean("d3_aniso", anisoLv > 0)
-                    .putInt("d3_lod_bias", lodTenths).putBoolean("d3_shadows", shadowC.isChecked())
+                    .putInt("d3_lod_bias", lodTenths).putBoolean("d3_shadows", shadowC.isChecked()).putBoolean("d3_fxaa", fxaaC.isChecked())
                     .putBoolean("d3_drs", drsC.isChecked()).putInt("d3_present", picked(presentG, 9700, 3)).putInt("d3_pad_layout", picked(padLayG, 9800, 2)).apply();
                 PauseMenu.byLetter = picked(padLayG, 9800, 2) == 1;
                 // [pace-vote] the limit applies at once (hle_nvn.c nvn_present_cap_set; the window's vote and display mode follow); only a real

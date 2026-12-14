@@ -120,6 +120,7 @@ void pin_update(){
 void log_message(void*,const char *text){__android_log_print(ANDROID_LOG_INFO,"dm-vulkan","%s",text);}
 [[noreturn]] void fatal(void*,const char *text){__android_log_print(ANDROID_LOG_FATAL,"dm-vulkan","%s",text);abort();}
 namespace upscale{bool enabled();void drop_targets();bool targets(const std::vector<VkImage>&,VkFormat,VkExtent2D);void destroy_all();}   // [D3] gear "Upscale" / DM_GFX_UPSCALE, below
+extern "C" uint64_t front_screen_size(void) __attribute__((weak));   // front_android.c: (u64)short side << 32 | long side
 void destroy_present_semaphores(){for(auto s:finished)if(s)vkDestroySemaphore(device,s,nullptr);finished.clear();upscale::drop_targets();}   // [D3] + the upscale pass's views of the swapchain images
 // 调用者先等队列空闲；基础WSI销毁仍沿用WaitIdle惯例，不声称提供呈现栅栏保证。
 // Call only after queue idle. Base WSI teardown follows the WaitIdle convention,
@@ -578,11 +579,16 @@ int present_body(VkImage source,VkFormat source_format,uint32_t width,uint32_t h
         const int m=upscale::resolve(upscale::requested.load(std::memory_order_relaxed));
         if(m!=upscale::mode){__android_log_print(ANDROID_LOG_INFO,"dm-vulkan","NVN present upscale %s -> %s (gear / dm_present_set_upscale)",upscale::name(upscale::mode),upscale::name(m));upscale::mode=m;if(swapchain)swap_dirty=true;}}
     for(;;){
-    // [D3] gear "Upscale": the window's own size (0x0) for our pass; otherwise the game's output size, the compositor scales it
-    const bool up_want=upscale::takes(source_format,sp.optimalTilingFeatures);const int gw=up_want?0:w,gh=up_want?0:h;
+    // [D3] gear "Upscale": the window's own size (0x0) for our pass or when supersampling above panel size; otherwise the game's output size
+    const bool up_want=upscale::takes(source_format,sp.optimalTilingFeatures);
+    const uint64_t ss_scr=front_screen_size?front_screen_size():0;
+    const int ss_sw=int(uint32_t(ss_scr)),ss_sh=int(uint32_t(ss_scr>>32));
+    const bool ss_down=ss_sw>0 && ss_sh>0 && (w>ss_sw || h>ss_sh);
+    const int gw=(up_want || ss_down)?0:w,gh=(up_want || ss_down)?0:h;
     if(present_native && surface && active && (native_w!=gw || native_h!=gh)){   // the next swapchain takes this size (currentExtent follows the buffer geometry)
         int g=ANativeWindow_setBuffersGeometry(active,gw,gh,0);native_w=gw;native_h=gh;swap_dirty=true;
         if(up_want)__android_log_print(ANDROID_LOG_INFO,"dm-vulkan","Present upscale %s: the game's output %dx%d into window-size buffers result=%d (gear Upscale / DM_GFX_UPSCALE)",upscale::name(upscale::mode),w,h,g);
+        else if(ss_down)__android_log_print(ANDROID_LOG_INFO,"dm-vulkan","Present supersample downsample: %dx%d -> %dx%d window buffers result=%d",w,h,ss_sw,ss_sh,g);
         else __android_log_print(ANDROID_LOG_INFO,"dm-vulkan","Present at the game's output size %dx%d result=%d (marker gfx-present-native)",w,h,g);}
     // 后台等待释放UI锁；保留同一源帧，恢复并真正呈现后才返回成功。
     // Suspend without the UI lock; keep this source frame until it is presented.
@@ -647,7 +653,7 @@ int present_body(VkImage source,VkFormat source_format,uint32_t width,uint32_t h
 #ifdef __OHOS__
     if(sp.optimalTilingFeatures&VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)filter=VK_FILTER_LINEAR;
 #endif
-    if(up_want && (dw!=w || dh!=h) && (sp.optimalTilingFeatures&VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT))filter=VK_FILTER_LINEAR;   // [D3] the pass did not run: scale like the compositor
+    if((up_want || dw<w || dh<h) && (dw!=w || dh!=h) && (sp.optimalTilingFeatures&VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT))filter=VK_FILTER_LINEAR;   // [D3] upscale fallback or supersampled downsample: linear filter
     const bool sharpened=rcas::record(cmd,f,source,source_format,width,height);
     vkCmdBlitImage(cmd,sharpened?rcas::image:source,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,images[index],VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&blit,filter);
     // 同队列后续写入必须等源图读取完成；即使下一次图像布局未改变也建立 WAR 执行依赖。

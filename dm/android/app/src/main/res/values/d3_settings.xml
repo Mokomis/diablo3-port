@@ -33,6 +33,11 @@
     <string name="d3_fps_note">30 saves battery and heat. The game itself runs at 60 (as on the Switch); higher limits are not offered.</string>
     <string name="d3_native_res">Native screen resolution (experimental, for powerful devices)</string>
     <string name="d3_native_res_note">The game renders at your screen\'s own resolution (e.g. 2400×1080 instead of 2000×900 on a 20:9 phone; the sizes above show it). Much sharper, but about 40 % more GPU work (more on 1440p screens): lower fps, more heat. May not work on every device; if the game misbehaves, turn it off.</string>
+    <string name="d3_res_tier">Render resolution (experimental)</string>
+    <string name="d3_res_native">Native</string>
+    <string name="d3_res_tier_note">900p = Switch docked. Native renders at your screen\'s short side (1080p on Odin). 1200p / 1260p / 1440p supersample above 1080p for cleaner edges at higher GPU load.</string>
+    <string name="d3_fxaa">Console FXAA blur filter</string>
+    <string name="d3_fxaa_note">Switch Diablo III\'s post-process edge blur. Off gives a crisper, PC-like image (recommended with 16× AF or supersampling); turn on if you prefer softer edges.</string>
     <string name="d3_upscale">Upscale to the screen</string>
     <string name="d3_upscale_auto">On (AMD FSR 1)</string>
     <string name="d3_upscale_note">Off: the system stretches the game\'s picture to the screen (soft). Auto: the game scales it itself with an edge-preserving filter (AMD FSR 1): sharper edges and text, a little more GPU work. Works together with Sharpening; not needed with native screen resolution.</string>

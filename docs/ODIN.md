@@ -2,6 +2,12 @@
 
 Based on Desm0nt Diablo III Mobile v0.2.27 at `7ee11fb` (`odin/120hz` branch). The separate application ID is `org.diablo3.odin`. This app uses the same installed game data under `Download/Diablo3Mobile` and the same shared logs and export location. Active saves, preferences and driver caches live in each app's private storage. Finish a session before switching apps, and avoid overwriting exported saves.
 
+## Revision 6 highlights
+
+- **Console FXAA blur bypass (`xbg_game.cpp`, `DmActivity.java`):** Matches Diablo III Switch 2.7.7's post-FX FXAA shader (`22e0cb8cba3b1d5a`) structurally and forces its early-out path when `DM_D3_FXAA=0` (default Off on Odin under gear **Console FXAA blur filter**) for crisp PC-like edges without post-process softness.
+- **Supersampling resolution tiers (`DmActivity.java`, `hle_d3_clock.c`, `vulkan_present.cpp`):** Upgrades the resolution selector to `900p / Native / 1200p / 1260p / 1440p` (`DM_D3_HEIGHT`), chains `2048×2048` shadow map heap expansion cleanly on top of large render-target heaps (up to 672–800 MB), and linearly downsamples supersampled frames (`VK_FILTER_LINEAR`) into native `1920×1080` swapchain buffers.
+- **Low-latency inline present verified:** A/B tested on Odin 3 Portal at `2560×1440 / 120 Hz` — disabling **Frame output on its own thread** (`DM_GFX_PRESENT_THREAD=0`) with default `gfx-present-overlap=1` maintains locked `120.20 FPS` (`{1: 1847}`, 0 dropped frames) with lower presentation queue latency.
+
 ## Revision 5 highlights
 
 - **Native 1080p / 120 Hz profile:** On first launch on a 1920 × 1080 display, D3 Odin enables docked mode, native resolution (`DM_D3_HEIGHT=native`), `16:9` aspect, 120 FPS limit, disables dynamic resolution and upscaling, and (starting in r3+) enables `16×` anisotropic filtering and `2048×2048` sharper shadows.
@@ -32,7 +38,7 @@ Build and install the APK (reads base ARM64 APK `tools/.runtime/Diablo3-Mobile-v
 
 ```sh
 python3 tools/build_odin.py
-adb -s SERIAL install --no-incremental -r artifacts/D3-Odin-0.2.27-r5.apk
+adb -s SERIAL install --no-incremental -r artifacts/D3-Odin-0.2.27-r6.apk
 ```
 
 Keep the generated local signing key and password in the ignored `tools/.runtime` directory private, and retain them for in-place upgrades. The app requires Android's All files access permission to use the shared game folder.
