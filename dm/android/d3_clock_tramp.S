@@ -51,14 +51,22 @@ d3_actor_time_tramp:
     br x16
     .size d3_actor_time_tramp, .-d3_actor_time_tramp
 
-// [D3] ARM64 trampoline for PowerAPI_DoPayload damage multiplier (main+0x97f670).
-// Invoked via `bl <near_stub>` which sets x30 = main+0x97f674. Preserves all caller-saved GP/SIMD
-// registers + NZCV, passes x0 = x21 (target ACD) and x1 = original sp + 0xdc (7 floats) to
-// d3_mods_damage(target_acd, dmg), restores state, executes replaced `ldrb w8, [x0, #0x19a]`, and returns.
+// [D3] ARM64 trampoline for PowerAPI_DoPayload damage multiplier (main+0x97f668..0x97f678).
+// Direct 4-word absolute jump avoids guest-AS near-range mmap limits: runs `mov x21, x26` +
+// `bl main+0x7b2990`, calls `d3_mods_damage(x21, sp+0xdc)`, runs `ldrb w8, [x0, #0x19a]`,
+// and branches to main+0x97f678 (or main+0x97f6c8 if bit 1 of w8 is clear).
     .globl d3_damage_tramp
     .hidden d3_damage_tramp
     .type d3_damage_tramp, %function
 d3_damage_tramp:
+    mov x21, x26
+    adrp x16, g_d3_mods_base
+    ldr x16, [x16, :lo12:g_d3_mods_base]
+    mov x17, #0x2990
+    movk x17, #0x7b, lsl #16
+    add x16, x16, x17
+    blr x16
+
     stp x29, x30, [sp, #-16]!
     stp x0, x1, [sp, #-16]!
     stp x2, x3, [sp, #-16]!
@@ -98,16 +106,31 @@ d3_damage_tramp:
     ldp x29, x30, [sp], #16
 
     ldrb w8, [x0, #0x19a]
-    ret
+    adrp x16, g_d3_mods_base
+    ldr x16, [x16, :lo12:g_d3_mods_base]
+    tbz w8, #1, .Ldmg_skip
+    mov x17, #0xf678
+    movk x17, #0x97, lsl #16
+    add x16, x16, x17
+    br x16
+.Ldmg_skip:
+    mov x17, #0xf6c8
+    movk x17, #0x97, lsl #16
+    add x16, x16, x17
+    br x16
     .size d3_damage_tramp, .-d3_damage_tramp
 
-// [D3] ARM64 trampoline for Monster Density in sActorAddForSpawnItem (main+0x94d8a4).
-// Invoked via `bl <near_stub>` on ordinary (MR_NORMAL) monster packs only; executes replaced
-// `fmul s8, s3, s1`, scales by live `g_d3_density`, caps at 200.0f, and returns to main+0x94d8a8.
+// [D3] ARM64 trampoline for Monster Density in sActorAddForSpawnItem (main+0x94d894..0x94d8a4).
+// Executes the 5 replaced instructions, scales `s8` by live `g_d3_density`, caps at 200.0f,
+// and branches directly to main+0x94d8a8.
     .globl d3_density_tramp
     .hidden d3_density_tramp
     .type d3_density_tramp, %function
 d3_density_tramp:
+    scvtf s0, w23
+    ldr s1, [x21, #0x1c]
+    fmul s3, s1, s0
+    ldr s1, [x22, #0x48]
     fmul s8, s3, s1
     adrp x16, g_d3_density
     ldr s16, [x16, :lo12:g_d3_density]
@@ -115,5 +138,10 @@ d3_density_tramp:
     movz w17, #0x4348, lsl #16      // 200.0f (IEEE-754)
     fmov s17, w17
     fminnm s8, s8, s17
-    ret
+    adrp x16, g_d3_mods_base
+    ldr x16, [x16, :lo12:g_d3_mods_base]
+    mov x17, #0xd8a8
+    movk x17, #0x94, lsl #16
+    add x16, x16, x17
+    br x16
     .size d3_density_tramp, .-d3_density_tramp

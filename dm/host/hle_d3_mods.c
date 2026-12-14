@@ -115,8 +115,8 @@ enum {
     F_ATTRSETI   = 0x46fc00,   // c void ACD_AttributesSetInt(ACD *, FastAttribKey, int)                                               0x46fb90 +0x70
     F_ATTRSETF   = 0x46fb80,   // c void ACD_AttributesSetFloat(ACD *, FastAttribKey, float)                                           0x46fb10 +0x70
     O_APPGLOBALS = 0x1905610, GOT_APPGLOBALS = 0x114a840,   // AppGlobals: +0x40 / +0x44 / +0x48 dwDebugFlags / 2 / 3
-    F_ACD_PLAYER_TEAM = 0x477ed0, O_DMG_SITE = 0x97f670,   // PowerAPI_DoPayload damage scaling (Diablo3Recomp #58)
-    O_DENSITY_SITE = 0x94d8a4,                             // sActorAddForSpawnItem ordinary pack density (NSD3Recomp #374)
+    F_ACD_PLAYER_TEAM = 0x477ed0, O_DMG_SITE = 0x97f668,   // PowerAPI_DoPayload damage scaling (Diablo3Recomp #58)
+    O_DENSITY_SITE = 0x94d894,                             // sActorAddForSpawnItem ordinary pack density (NSD3Recomp #374)
     // Challenge Rift (see "Challenge Rift offline" below)
     F_PUBFILE    = 0x066b10,   // h void StorageGetPublisherFile(int user, const char *name, callback **)                              0x066b10 +0
     F_PUBFILE_DONE = 0x070850, // c the storage layer's "file arrived" entry (callback **, StorageResult *, {blz::string *, ctrl *} *)  (not in d3hack)
@@ -216,11 +216,12 @@ static int g_god, g_dbgflags, g_rank;   // hooks' settings (g_rank: 0 off, 1 anc
 static int g_deny;                      // legendary drops: 1 no primal, 2 no ancient (and so no primal)
 static float g_move = 1, g_atk = 1;
 static int g_dmg = 1;
+uint8_t *g_d3_mods_base __attribute__((visibility("hidden"))) = NULL;
 float g_d3_density __attribute__((visibility("hidden"))) = 1.0f;
 extern void d3_damage_tramp(void) __attribute__((weak));
 extern void d3_density_tramp(void) __attribute__((weak));
-static const uint32_t k_dmg_orig = 0x39466808u;       // ldrb w8, [x0, #0x19a]
-static const uint32_t k_density_orig = 0x1e210868u;   // fmul s8, s3, s1
+static const uint32_t k_dmg_orig[4] = {0xaa1a03f5u, 0x97f8ccc9u, 0x39466808u, 0x360802a8u};
+static const uint32_t k_density_orig[5] = {0x1e2202e0u, 0xbd401ea1u, 0x1e200823u, 0xbd404ac1u, 0x1e210868u};
 typedef uint32_t (*acd_team_fn_t)(uint64_t acd);
 void d3_mods_damage(uint64_t target_acd, float *dmg);
 void d3_mods_damage(uint64_t target_acd, float *dmg) {
@@ -239,45 +240,20 @@ void dm_d3_set_density(float mult) {
     LOG("[d3mods] monster density x%.2f (live)", mult);
 }
 static int poke(uint32_t off, const uint32_t *w, int n);
-static int install_near_bl(uint32_t off, uint32_t expected_orig, void *target, const char *what) {
-    if (!target || !g_m || g_m->text_end < off + 4 || *(const uint32_t *)(g_m->base + off) != expected_orig) {
+static int install_abs_jump(uint32_t off, const uint32_t *expected, int ncheck, void *target, const char *what) {
+    if (!target || !g_m || g_m->text_end < off + 4u * (uint32_t)ncheck ||
+        memcmp(g_m->base + off, expected, 4u * (size_t)ncheck)) {
         LOG("【红】[d3mods] %s: main+%#x differs (not D3 update 2.7.7): off", what, off);
         return 0;
     }
-    long pg_raw = sysconf(_SC_PAGESIZE);
-    size_t pg_sz = pg_raw > 0 ? (size_t)pg_raw : 0x4000u;
-    if (pg_sz < 0x4000u) pg_sz = 0x4000u;
-    uintptr_t site = (uintptr_t)(g_m->base + off);
-    uintptr_t mod_end = ((uintptr_t)(g_m->base + g_m->size) + pg_sz - 1) & ~(pg_sz - 1);
-    uintptr_t mod_beg = (uintptr_t)g_m->base & ~(pg_sz - 1);
-    uint32_t *stub = NULL;
-    static const int64_t k_offs[] = {0, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024};
-    for (int side = 0; side < 2 && !stub; side++) {
-        for (unsigned i = 0; i < sizeof k_offs / sizeof *k_offs && !stub; i++) {
-            uintptr_t cand = side == 0 ? mod_end + (uintptr_t)k_offs[i] * pg_sz
-                                       : mod_beg - (uintptr_t)(k_offs[i] + 1) * pg_sz;
-            void *p = mmap((void *)cand, pg_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-            if (p == MAP_FAILED) continue;
-            if (llabs((long long)((uintptr_t)p - site)) < 0x7f00000ll) stub = (uint32_t *)p;
-            else munmap(p, pg_sz);
-        }
-    }
-    if (!stub) { LOG("【红】[d3mods] %s: no near-range stub page found: off", what); return 0; }
     uint64_t dst = (uint64_t)(uintptr_t)target;
-    stub[0] = 0x58000050u;   // ldr x16, #8
-    stub[1] = 0xd61f0200u;   // br x16
-    stub[2] = (uint32_t)dst;
-    stub[3] = (uint32_t)(dst >> 32);
-    if (mprotect(stub, pg_sz, PROT_READ | PROT_EXEC)) die("[d3mods] stub mprotect RX");
-    __builtin___clear_cache((char *)stub, (char *)(stub + 4));
-    int64_t delta = (int64_t)((uintptr_t)stub - site);
-    uint32_t bl_w = 0x94000000u | (((uint32_t)(delta >> 2)) & 0x03ffffffu);
-    if (poke(off, &bl_w, 1)) { LOG("【红】[d3mods] %s: poke failed: off", what); return 0; }
+    uint32_t jmp[4] = {0x58000050u, 0xd61f0200u, (uint32_t)dst, (uint32_t)(dst >> 32)};
+    if (poke(off, jmp, 4)) { LOG("【红】[d3mods] %s: poke failed at main+%#x: off", what, off); return 0; }
     return 1;
 }
 static int install_damage_mult(int dmg) {
     if (dmg <= 1 || !g_m || g_m->text_end < F_ACD_PLAYER_TEAM + 4) return 0;
-    if (!install_near_bl(O_DMG_SITE, k_dmg_orig, (void *)d3_damage_tramp, "damage multiplier")) return 0;
+    if (!install_abs_jump(O_DMG_SITE, k_dmg_orig, 4, (void *)d3_damage_tramp, "damage multiplier")) return 0;
     g_dmg = dmg;
     LOG("[d3mods] damage multiplier x%d installed (main+%#x)", dmg, O_DMG_SITE);
     return 1;
@@ -699,7 +675,8 @@ void dm_d3_mods_install(void) {
     if (dens > 10.0f) dens = 10.0f;
     g_d3_density = dens;
     for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) g_m = &g_mod[i];
-    if (g_m && d3_density_tramp && install_near_bl(O_DENSITY_SITE, k_density_orig, (void *)d3_density_tramp, "monster density")) {
+    if (g_m) g_d3_mods_base = g_m->base;
+    if (g_m && d3_density_tramp && install_abs_jump(O_DENSITY_SITE, k_density_orig, 5, (void *)d3_density_tramp, "monster density")) {
         LOG("[d3mods] monster density hook installed (main+%#x, live; initial x%.2f)", O_DENSITY_SITE, dens);
     }
     const char *el = getenv("DM_D3_ERRLOG");
