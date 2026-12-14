@@ -1,3 +1,22 @@
+# D3 Odin (`org.diablo3.odin`)
+
+A high-refresh, high-clarity Android fork of [Desm0nt/diablo3-port](https://github.com/Desm0nt/diablo3-port) (`v0.2.27`), developed and verified on the **AYN Odin 3 Portal** (Snapdragon 8 Elite / Adreno 830, 1080p 120 Hz OLED) and portable across modern Vulkan 1.2 Android handhelds and phones.
+
+Full technical notes, build steps, and revision history: **[docs/ODIN.md](docs/ODIN.md)**.
+
+### What's New in D3 Odin (R1–R11)
+
+- **True 120 Hz Gameplay:** Fixed half-step 120 Hz frame clock, sub-tick `CActorMovement::Interpolate`, hardware `AChoreographer` VSync phase-lock, and real-time Identify / Legendary Gem upgrade bar timing (2.5 s at 120 FPS).
+- **Supersampling & Crisp Edges:** Resolution tiers up to **2560×1440** with Vulkan linear downsampling (`120.2 FPS` locked on Odin 3 Portal), **Console FXAA blur bypass**, `2048×2048` sharper shadows (up to 672–800 MB graphics heap), `16×` anisotropic filtering, live texture LOD bias (`0.0 / −0.5 / −1.0`), and full co-op effects.
+- **On-Device 2× AI HD Texture & Normal Map Builder:** Headless Vulkan 1.2 FP16 compute pipeline (`SRVGGNetCompact` CC BY 4.0 weights for diffuse + zero-sharpen Catmull-Rom for normal maps, PCA BC1/BC2/BC3 encoding, Tegra swizzle) that builds `Update2/CPKs` hotfix archives directly on any Vulkan 1.2 FP16 Android device. Offered once on first launch and anytime in the ⚙ menu with **Max Quality**, **Balanced**, **Fast Full**, and **Normal Maps Companion** presets.
+- **Live OLED Color Grading & 8-bit Debanding:** Present-stage Vulkan compute pass with interleaved-gradient debanding and live `Off / OLED Rich / Filmic ACES` presets.
+- **Odin 3 First-Startup Profile & Low-Latency Present:** One-time first-launch selector for **Odin 3 Max Quality** vs. **Standard 1080p**, plus verified low-latency inline presentation (`overlap=1`, `present-thread=0`).
+- **Smoothness & QoL:** 64 MB small-file LRU read cache, live camera zoom (`70%–140%` via gear slider, L2/L3 + D-pad, or two-finger pinch), AAudio foreground-resume fix, live **Auto-Cast Skills** (`A / B / X / Y / R / ZR` with configurable interval, auto-pauses in menus), and **Damage Multiplier** (`×2`–`×10,000`).
+
+> All engine, shader, and texture-builder features work on any modern Android device with Vulkan 1.2 FP16 support (hardware headroom permitting). This repository contains no game files, keys, or signed APKs.
+
+---
+
 # Diablo III Mobile
 
 **A native Android port of Diablo III: Eternal Collection for Nintendo Switch.** The game's own AArch64 program runs
