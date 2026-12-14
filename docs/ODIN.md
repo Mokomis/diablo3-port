@@ -67,6 +67,7 @@ Measure the foreground package, keeping transitions and steady gameplay in separ
 
 ## Credits & Licenses
 
-- Upstream Android port: `Desm0nt/diablo3-port` (`GPL-3.0-or-later`).
-- Super-resolution weights (`dm/android/app/src/main/assets/d3_sr2x.bin`): `2xNomosUni_compact_multijpg` (`SRVGGNetCompact`) by Philip Hofmann (`CC BY 4.0`).
-- Reference fixes and mods adapted from `retrogameworld/Diablo3Recomp` and `loremipsum1077/NSD3Recomp` (`GPL-2.0` / `GPL-3.0`).
+- Upstream Android port: **[Desm0nt/diablo3-port](https://github.com/Desm0nt/diablo3-port)** (`GPL-3.0-or-later`).
+- Super-resolution weights (`dm/android/app/src/main/assets/d3_sr2x.bin`): **[Phhofm/models](https://github.com/Phhofm/models)** — `2xNomosUni_compact_multijpg` (`SRVGGNetCompact`) by Philip Hofmann (`CC BY 4.0`).
+- Reference fixes and mods adapted from **[retrogameworld/Diablo3Recomp](https://github.com/retrogameworld/Diablo3Recomp)** and **[loremipsum1077/NSD3Recomp](https://github.com/loremipsum1077/NSD3Recomp)** (`GPL-2.0` / `GPL-3.0`).
+- Odin 3 Portal Hexagon NPU enablement tool: **[The412Banner/Odin3Portal-Tools (`O3P Tools`)](https://github.com/The412Banner/Odin3Portal-Tools)**.

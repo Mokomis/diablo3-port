@@ -8,10 +8,31 @@ Full technical notes, build steps, and revision history: **[docs/ODIN.md](docs/O
 
 - **True 120 Hz Gameplay:** Fixed half-step 120 Hz frame clock, sub-tick `CActorMovement::Interpolate`, hardware `AChoreographer` VSync phase-lock, and real-time Identify / Legendary Gem upgrade bar timing (2.5 s at 120 FPS).
 - **Supersampling & Crisp Edges:** Resolution tiers up to **2560×1440** with Vulkan linear downsampling (`120.2 FPS` locked on Odin 3 Portal), **Console FXAA blur bypass**, `2048×2048` sharper shadows (up to 672–800 MB graphics heap), `16×` anisotropic filtering, live texture LOD bias (`0.0 / −0.5 / −1.0`), and full co-op effects.
-- **On-Device 2× AI HD Texture & Normal Map Builder:** Headless Vulkan 1.2 FP16 compute pipeline (`SRVGGNetCompact` CC BY 4.0 weights for diffuse + zero-sharpen Catmull-Rom for normal maps, PCA BC1/BC2/BC3 encoding, Tegra swizzle) that builds `Update2/CPKs` hotfix archives directly on any Vulkan 1.2 FP16 Android device. Offered once on first launch and anytime in the ⚙ menu with **Max Quality**, **Balanced**, **Fast Full**, and **Normal Maps Companion** presets.
 - **Live OLED Color Grading & 8-bit Debanding:** Present-stage Vulkan compute pass with interleaved-gradient debanding and live `Off / OLED Rich / Filmic ACES` presets.
 - **Odin 3 First-Startup Profile & Low-Latency Present:** One-time first-launch selector for **Odin 3 Max Quality** vs. **Standard 1080p**, plus verified low-latency inline presentation (`overlap=1`, `present-thread=0`).
 - **Smoothness & QoL:** 64 MB small-file LRU read cache, live camera zoom (`70%–140%` via gear slider, L2/L3 + D-pad, or two-finger pinch), AAudio foreground-resume fix, live **Auto-Cast Skills** (`A / B / X / Y / R / ZR` with configurable interval, auto-pauses in menus), and **Damage Multiplier** (`×2`–`×10,000`).
+
+### On-Device 2× AI HD Textures & NPU / GPU Compute
+
+For devices with GPU/NPU compute capabilities (any modern Vulkan 1.2 device with FP16 support), D3 Odin lets you build **higher-resolution 2× AI-upscaled diffuse textures and smooth 2× normal maps** directly on the device — turning Switch assets into native `Update2/CPKs` hotfix archives with **zero runtime upscaling overhead** once built:
+
+- Offered once automatically on first launch and anytime under **⚙ Settings → 2× AI HD Textures**:
+  - **Max Quality (`~18–22 min`):** 2× AI Neural (`SRVGGNetCompact`) diffuse up to 1024px + smooth 2× normal maps.
+  - **Balanced (`~6–7 min`):** 2× AI Neural diffuse up to 512px + smooth 2× normal maps.
+  - **Fast Full (`~2–3 min`):** Sharp 2× filter diffuse up to 1024px + smooth 2× normal maps.
+  - **Normal Maps Companion (`~1 min`):** Builds standalone smooth 2× `HDNormals_*.cpk` archives if diffuse packs are already built.
+- Uses **Vulkan 1.2 FP16 compute** (`d3_hdtex_vk.cpp`) out of the box with no root required (Adreno, Mali/Immortalis, Xclipse, Tensor).
+- **AYN Odin 3 Portal NPU note:** On the Odin 3 Portal, the device's **Hexagon NPU** can also be activated using **[O3P Tools (`The412Banner/Odin3Portal-Tools`)](https://github.com/The412Banner/Odin3Portal-Tools)**.
+
+### Sources & Credits
+
+This fork builds upon and adapts code/weights from:
+
+- **[Desm0nt/diablo3-port](https://github.com/Desm0nt/diablo3-port)** (`v0.2.27`, `GPL-3.0-or-later`) — upstream Android HLE + NVN-to-Vulkan port
+- **[retrogameworld/Diablo3Recomp](https://github.com/retrogameworld/Diablo3Recomp)** (`GPL-2.0`) — 120 Hz frame clock / `CActorMovement::Interpolate`, 120 Hz Identify & Gem bar timing (#61), Damage Multiplier (#58), PS4 HD texture reference
+- **[loremipsum1077/NSD3Recomp](https://github.com/loremipsum1077/NSD3Recomp)** (`GPL-3.0`) — 64 MB small-file read-cache architecture (#304 / #367) and live Auto-Cast Skills design (#313 / #365 / #398)
+- **[Phhofm/models (`2xNomosUni_compact_multijpg`)](https://github.com/Phhofm/models)** (`CC BY 4.0`, Philip Hofmann) — compact super-resolution neural weights (`dm/android/app/src/main/assets/d3_sr2x.bin`)
+- **[The412Banner/Odin3Portal-Tools](https://github.com/The412Banner/Odin3Portal-Tools)** (`O3P Tools`) — community Odin 3 Portal Hexagon NPU enabler & device utilities
 
 > All engine, shader, and texture-builder features work on any modern Android device with Vulkan 1.2 FP16 support (hardware headroom permitting). This repository contains no game files, keys, or signed APKs.
 
