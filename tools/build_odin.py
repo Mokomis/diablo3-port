@@ -36,6 +36,24 @@ def build(d):
     run(sys.executable,ANDROID/'tools/gen_strings.py','--output',res,'--app-name','D3 Odin')
     (res/'mipmap-nodpi').mkdir(exist_ok=True)
     shutil.copy(ANDROID/'d3/icon.png',res/'mipmap-nodpi/ic_launcher.png')
+    shutil.copy(ANDROID/'d3/icon.png',res/'mipmap-nodpi/ic_launcher_fg.png')
+    (res/'values').mkdir(exist_ok=True)
+    (res/'values/ic_launcher_bg.xml').write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<resources><color name="ic_launcher_bg">#040203</color></resources>\n')
+    (res/'drawable').mkdir(exist_ok=True)
+    (res/'drawable/ic_launcher_fg_inset.xml').write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<inset xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        '    android:drawable="@mipmap/ic_launcher_fg"\n'
+        '    android:inset="14%" />\n')
+    (res/'mipmap-anydpi-v26').mkdir(exist_ok=True)
+    (res/'mipmap-anydpi-v26/ic_launcher.xml').write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+        '    <background android:drawable="@color/ic_launcher_bg" />\n'
+        '    <foreground android:drawable="@drawable/ic_launcher_fg_inset" />\n'
+        '</adaptive-icon>\n')
     xml=(MAIN/'AndroidManifest.xml').read_text().replace('<manifest ',f'<manifest package="{PKG}" ',1)
     xml=xml.replace('android:name=".','android:name="'+JAVA_PKG+'.')
     manifest=d/'AndroidManifest.xml'
