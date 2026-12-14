@@ -173,6 +173,7 @@ static void host_preload(int argc, char **argv) {
     { void dm_d3_zoom_install(void); dm_d3_zoom_install(); }   // [D3] DM_D3_ZOOM: camera zoom-out 100..140 % (hle_d3_zoom.c, issue #31)
     { void dm_d3_mods_install(void); dm_d3_mods_install(); }   // [D3] DM_D3_SEASON / DM_D3_THEME / DM_D3_CHEATS: mods / cheats code patches before the guest runs (hle_d3_mods.c)
     { void dm_d3_jobs_install(void); dm_d3_jobs_install(); }   // [D3] DM_D3_JOBS: the game's job pool on a host queue (hle_d3_jobs.c, issue #18)
+    { void dm_d3_clock_install(void); dm_d3_clock_install(); } // [D3] 120 FPS clock + actor interpolation, sharper shadows, co-op FX (hle_d3_clock.c)
 #endif
     uint64_t ta = now_ns();
 #ifndef DM_GAME_DOOM   // [DOOM] D2R-only: probes / tick hash (diag.c), target ranking (hle_target.c)

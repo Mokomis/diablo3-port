@@ -138,8 +138,14 @@ int mtl_display_hz(void) { return (int)(mtl_display_refresh() + 0.5); }
 double dm_pace_hz(double screen_hz, double floor_hz) { return nvn_pace_hz(screen_hz, floor_hz); }
 __attribute__((weak)) int dm_fps_setting(void){return 60;}
 int mtl_fps_target(void){return dm_fps_setting()==30?30:60;}
-int mtl_link_active(void){return 0;}
-int mtl_link_wait_tick(uint64_t timeout){(void)timeout;return 0;}
+__attribute__((weak)) int dm_android_vsync_active(void);
+__attribute__((weak)) int dm_android_vsync_wait(uint64_t timeout_ns, uint64_t period_ns);
+int mtl_link_active(void){return dm_android_vsync_active ? dm_android_vsync_active() : 0;}
+int mtl_link_wait_tick(uint64_t timeout){
+    double p = dm_present_period();
+    uint64_t p_ns = p > 0.0 ? (uint64_t)(p * 1e9 + 0.5) : timeout / 2;
+    return dm_android_vsync_wait ? dm_android_vsync_wait(timeout, p_ns) : 0;
+}
 int mtl_warm_wait(int timeout){(void)timeout;return 0;}
 void xbg_record_command(cmd_t *c,const void *record,uint32_t bytes){if(!c||!c->recording||bytes<8||(bytes&7))die("Invalid cloned record");for(int tries=0;!c->cur||c->cur+bytes+24>c->end;tries++){if(!c->cb||tries==2)die("Command memory exhausted");xbg_invoke_command_callback(c,bytes+24);}memcpy(c->cur,record,bytes);c->cur+=bytes;}
 // ---------- 计时与统计（无图形时全 0） ----------

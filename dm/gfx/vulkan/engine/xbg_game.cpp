@@ -4174,6 +4174,17 @@ int level(){
 }
 }
 extern "C" void xbg_set_aniso(int level){aniso::requested.store(aniso::clamp_level(level),std::memory_order_relaxed);}   // [D3] gear, live (aniso_poll)
+namespace lodbias {
+std::atomic<int> requested{-999};int applied=-999;   // tenths of LOD bias (-15..0); -999 = unread
+int clamp_tenths(int v){return v>0?0:v<-15?-15:v;}
+float bias(){
+    if(applied==-999){int u=-999;const char *e=getenv("DM_GFX_LOD_BIAS");int t=e&&*e?(int)lround(atof(e)*10.0):0;
+        requested.compare_exchange_strong(u,clamp_tenths(t));applied=clamp_tenths(requested.load());
+        xbg_logf("NVN texture LOD bias %.1f (DM_GFX_LOD_BIAS / gear; maxSamplerLodBias=%g)",applied/10.0,double(properties.limits.maxSamplerLodBias));}
+    return applied/10.0f;
+}
+}
+extern "C" void xbg_set_lod_bias(int tenths){lodbias::requested.store(lodbias::clamp_tenths(tenths),std::memory_order_relaxed);}
 // Fast path (iOS: samplers fetched directly instead of re-deriving per draw): raw NVN parameters +
 // view format -> VkSampler, before the full conversion/validation below.
 VkSampler sampler_slow(const samp_par &p,Image &im,VkFormat viewed,bool integer_border);
@@ -4207,6 +4218,10 @@ VkSampler sampler_slow(const samp_par &p,Image &im,VkFormat viewed,bool integer_
     // [D3] forced anisotropy (namespace aniso above): linear minification from mipmaps (NVN min 3 / 5), no compare, not an integer view
     if(const int lv=aniso::level();lv>1 && !s.anisotropyEnable && s.minFilter==VK_FILTER_LINEAR && p.minf>=2 && !s.compareEnable && !integer_border &&
        properties.limits.maxSamplerAnisotropy>1){s.anisotropyEnable=VK_TRUE;s.maxAnisotropy=std::min(float(lv),properties.limits.maxSamplerAnisotropy);}
+    if(const float lb=lodbias::bias();lb<0.0f && s.minFilter==VK_FILTER_LINEAR && p.minf>=2 && !s.compareEnable && !integer_border){
+        const float max_b=properties.limits.maxSamplerLodBias;
+        s.mipLodBias=std::max(-max_b,std::min(max_b,s.mipLodBias+lb));
+    }
     if((s.minFilter==VK_FILTER_LINEAR || s.magFilter==VK_FILTER_LINEAR) && !(fp.optimalTilingFeatures&VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT))xbg_fatalf("NVN sampler linear filtering unsupported min=%u mag=%u compare=%u/%u format=%#x vk=%u optimalFeatures=%#x texture=%llu decoded=%d imfmt=%u",p.minf,p.magf,p.cmp_mode,p.cmp_func,im.source.d.format,unsigned(viewed),fp.optimalTilingFeatures,(unsigned long long)im.source.serial,int(im.decoded),unsigned(im.fmt));
     need(s.pNext==nullptr,"Unexpected sampler extension chain");
 #if defined(DM_GAME_XC2) || defined(DM_GAME_D3)
@@ -4466,14 +4481,27 @@ void desc_memo_reset(){img_cache.clear();
 // [D3] The gear changed the anisotropy (xbg_set_aniso): at a present (no descriptor build in progress) the derived samplers are looked
 // up again and every memoized set / cached image binding is rebuilt with them (memo_epoch, img_cache). Old samplers stay alive.
 void aniso_poll(){
-    if(aniso::applied<0)return;   // no sampler made yet: level() reads the request when it is first needed
-    const int want=aniso::requested.load(std::memory_order_relaxed);if(want==aniso::applied)return;
-    const int was=aniso::applied;aniso::applied=want;sampler_fast.clear();img_cache.clear();++memo_epoch;++memo_bump[1];
+    if(aniso::applied>=0){
+        const int want=aniso::requested.load(std::memory_order_relaxed);
+        if(want!=aniso::applied){
+            const int was=aniso::applied;aniso::applied=want;sampler_fast.clear();img_cache.clear();++memo_epoch;++memo_bump[1];
 #ifdef DM_GAME_ETERNAL
-    bindless::invalidate();
+            bindless::invalidate();
 #endif
-    xbg_logf("NVN anisotropic filtering %d -> %d (gear, live; device samplerAnisotropy=%u max=%g)%s",was,want,unsigned(cfg.enabled_core.samplerAnisotropy),double(properties.limits.maxSamplerAnisotropy),
-        want && !cfg.enabled_core.samplerAnisotropy?": the device has no anisotropy, stays off":": samplers made again, descriptor memo dropped");
+            xbg_logf("NVN anisotropic filtering %d -> %d (gear, live; device samplerAnisotropy=%u max=%g)%s",was,want,unsigned(cfg.enabled_core.samplerAnisotropy),double(properties.limits.maxSamplerAnisotropy),
+                want && !cfg.enabled_core.samplerAnisotropy?": the device has no anisotropy, stays off":": samplers made again, descriptor memo dropped");
+        }
+    }
+    if(lodbias::applied!=-999){
+        const int want=lodbias::requested.load(std::memory_order_relaxed);
+        if(want!=lodbias::applied){
+            const int was=lodbias::applied;lodbias::applied=want;sampler_fast.clear();img_cache.clear();++memo_epoch;++memo_bump[1];
+#ifdef DM_GAME_ETERNAL
+            bindless::invalidate();
+#endif
+            xbg_logf("NVN texture LOD bias %.1f -> %.1f (gear, live): samplers made again, descriptor memo dropped",was/10.0,want/10.0);
+        }
+    }
 }
 Buffer &support_block(){size_t n=1392;auto k=std::make_pair(state.viewport.width,state.viewport.height);
     auto it=support_static.find(k);if(it!=support_static.end())return it->second;

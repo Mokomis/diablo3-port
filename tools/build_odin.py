@@ -15,7 +15,8 @@ JAVA = Path(os.environ['JAVA_HOME'])/'bin'
 PKG = 'org.diablo3.odin'
 JAVA_PKG = 'com.xiaoboluo.d2r'
 BASE = RUNTIME / 'Diablo3-Mobile-v0.2.27-arm64.apk'
-REVISION = 2
+LIBDM = RUNTIME / 'build-arm64/libdm.so'
+REVISION = 5
 VERSION_CODE = 10022700 + REVISION
 VERSION_NAME = f'0.2.27-odin.{REVISION}'
 OUT = ROOT / f'artifacts/D3-Odin-0.2.27-r{REVISION}.apk'
@@ -27,6 +28,8 @@ def run(*args):
 def build(d):
     if hashlib.sha256(BASE.read_bytes()).hexdigest()!=EXPECTED:
         sys.exit('Expected the standard v0.2.27 ARM64 release APK.')
+    if not LIBDM.exists():
+        sys.exit(f'Missing native runtime {LIBDM}; build target dm first.')
     OUT.parent.mkdir(exist_ok=True)
     res=d/'res'
     shutil.copytree(MAIN/'res',res)
@@ -60,7 +63,9 @@ public final class BuildConfig {{
     run(BT/'d8','--release','--min-api',31,'--lib',JAR,'--output',d,d/'classes.jar')
     with ZipFile(apk,'a',compression=ZIP_DEFLATED) as dest, ZipFile(BASE) as src:
         for p in d.glob('classes*.dex'): dest.write(p,p.name)
+        dest.write(LIBDM,'lib/arm64-v8a/libdm.so')
         for entry in src.namelist():
+            if entry=='lib/arm64-v8a/libdm.so': continue
             if entry.startswith(('lib/arm64-v8a/','assets/')): dest.writestr(entry,src.read(entry))
     run(BT/'zipalign','-f','4',apk,d/'aligned.apk')
     key=RUNTIME/'odin-local.p12'

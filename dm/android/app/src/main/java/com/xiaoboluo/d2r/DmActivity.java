@@ -88,9 +88,10 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     static native int nativeOpmode();
     static native void nativeSetOpmode(int mode);
     static native void nativeCpuCores(int mode);        // [cpu-place] gear "CPU cores": 0 auto, 1 big cores, 2 all cores (live; hle_cpu_place.c)
-    static native void nativeSetAniso(int level);       // [D3] gear "Anisotropic filtering": 0 off, 4 = x4 (live; xbg_game.cpp namespace aniso)
+    static native void nativeSetAniso(int level);       // [D3] gear "Anisotropic filtering": 0 off, 4/8/16 (live; xbg_game.cpp namespace aniso)
+    static native void nativeSetLodBias(int tenths);    // [D3] gear "Texture LOD bias": 0, -5 (-0.5), -10 (-1.0) (live; xbg_game.cpp namespace lodbias)
     static native void nativeSetUpscale(int mode);      // [D3] gear "Upscale": 0 off, 1 auto (live; vulkan_present.cpp namespace upscale)
-    static native void nativeSetD3Zoom(int percent);    // [D3] gear "Camera zoom-out" 100..140 % (live; hle_d3_zoom.c, issue #31)
+    static native void nativeSetD3Zoom(int percent);    // [D3] gear "Camera zoom" 70..140 % (live; hle_d3_zoom.c, issue #31)
     static native void nativeSetD3Drs(boolean on);      // [D3] gear "Game dynamic resolution": on = the game's DRS, off = always full resolution (live; hle_d3_drs.c)
     static final String FRONT_DATA_DIR = "Diablo3Mobile";   // Download/<this>: the player's data folder; save exports go to its saves/
     private FrontMenu front;
@@ -122,6 +123,50 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
 
     private SurfaceView view;
     private FrameLayout gameFrame;
+    private TextView liveZoomHud;
+    private final android.os.Handler liveZoomHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable hideLiveZoomHud = () -> { if (liveZoomHud != null) liveZoomHud.setVisibility(View.GONE); };
+    private boolean zoomL3Held = false, zoomL2KeyHeld = false, zoomL2AxisHeld = false;
+    private boolean zoomModActive() { return zoomL3Held || zoomL2KeyHeld || zoomL2AxisHeld; }
+    private void clearZoomMod() { zoomL3Held = false; zoomL2KeyHeld = false; zoomL2AxisHeld = false; stopZoomRepeat(); }
+    private int zoomRepeatDir = 0;
+    private float pinchStartDist = 0f;
+    private int pinchStartZoom = 100;
+    private final Runnable zoomRepeatTick = new Runnable() {
+        @Override public void run() {
+            if (zoomRepeatDir == 0 || !zoomModActive() || !started || inputDialog != null
+                || (front != null && front.isOpen())) { zoomRepeatDir = 0; return; }
+            int cur = Math.max(70, Math.min(140, doomPrefs().getInt("d3_zoom", 100)));
+            applyLiveZoom(cur + zoomRepeatDir * 2);
+            liveZoomHandler.postDelayed(this, 55);
+        }
+    };
+    private void stopZoomRepeat() {
+        zoomRepeatDir = 0;
+        liveZoomHandler.removeCallbacks(zoomRepeatTick);
+    }
+    private void startZoomRepeat(int dir) {
+        if (zoomRepeatDir == dir) return;
+        stopZoomRepeat();
+        zoomRepeatDir = dir;
+        if (dir != 0) {
+            int cur = Math.max(70, Math.min(140, doomPrefs().getInt("d3_zoom", 100)));
+            applyLiveZoom(cur + dir * 2);
+            liveZoomHandler.postDelayed(zoomRepeatTick, 160);
+        }
+    }
+    private void applyLiveZoom(int pct) {
+        int clamped = Math.max(70, Math.min(140, pct));
+        doomPrefs().edit().putInt("d3_zoom", clamped).apply();
+        if (libraryLoaded && started) try { nativeSetD3Zoom(clamped); } catch (UnsatisfiedLinkError e) { /* older library */ }
+        if (liveZoomHud != null) {
+            liveZoomHud.setText(String.format(java.util.Locale.US, "Zoom: %d%%", clamped));
+            liveZoomHud.bringToFront();
+            liveZoomHud.setVisibility(View.VISIBLE);
+            liveZoomHandler.removeCallbacks(hideLiveZoomHud);
+            liveZoomHandler.postDelayed(hideLiveZoomHud, 1200);
+        }
+    }
     private TouchOverlay touchOverlay;
     private boolean started;
     private boolean importing;
@@ -160,6 +205,23 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
         gameFrame = new FrameLayout(this);
         gameFrame.addView(view, new FrameLayout.LayoutParams(-1, -1));
         if (XC2 || D3) { gameFrame.setBackgroundColor(0xff000000); gameFrame.addOnLayoutChangeListener((lv, l0, t0, r0, b0, ol, ot, or0, ob) -> { if (r0 - l0 != or0 - ol || b0 - t0 != ob - ot) applyAspectLayout(); }); }
+        if (D3) {
+            liveZoomHud = new TextView(this);
+            liveZoomHud.setTextColor(0xFFFFFFFF);
+            liveZoomHud.setTextSize(14f);
+            liveZoomHud.setPadding(24, 10, 24, 10);
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setColor(0xB0181818);
+            bg.setCornerRadius(24f);
+            liveZoomHud.setBackground(bg);
+            liveZoomHud.setFocusable(false);
+            liveZoomHud.setClickable(false);
+            liveZoomHud.setVisibility(View.GONE);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+            lp.gravity = android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL;
+            lp.topMargin = 28;
+            gameFrame.addView(liveZoomHud, lp);
+        }
         setContentView(gameFrame);
         immersiveBars();
         // [front] Back (the key, the gesture) opens / closes the pause menu; targetSdk 36 delivers it only through this callback on Android 13+
@@ -476,21 +538,46 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
 
     private SharedPreferences doomPrefs() { return getSharedPreferences("doom_graphics", MODE_PRIVATE); }
 
-    // One-time migration for the 1080p Odin build. Respect later changes in the gear menu.
+    static final int[] D3_ANISO_LEVELS = {0, 4, 8, 16};
+    static final int[] D3_LOD_TENTHS = {0, -5, -10};
+    private static int d3AnisoLevel(SharedPreferences p) {
+        if (p.contains("d3_aniso_level")) {
+            int lv = p.getInt("d3_aniso_level", 0);
+            for (int v : D3_ANISO_LEVELS) if (v == lv) return lv;
+            return lv >= 16 ? 16 : lv >= 8 ? 8 : lv >= 4 ? 4 : 0;
+        }
+        return p.getBoolean("d3_aniso", false) ? 4 : 0;
+    }
+    private static int d3LodTenths(SharedPreferences p) {
+        int t = p.getInt("d3_lod_bias", 0);
+        return t <= -10 ? -10 : t <= -5 ? -5 : 0;
+    }
+
+    // One-time migrations for the 1080p Odin build. Respect later changes in the gear menu.
     private void applyOdinProfile(SharedPreferences prefs) {
-        if (!ODIN || prefs.getBoolean("odin_native_120_r2", false)) return;
+        if (!ODIN) return;
         int[] display = screenSize();
-        if (display[0] != 1920 || display[1] != 1080) return;
-        SharedPreferences.Editor mode = prefs.edit()
-                .putBoolean("handheld", false)
-                .putBoolean("d3_native_res", true)
-                .putBoolean("d3_drs", false)
-                .putInt("d3_upscale", 0)
-                .putInt("fps_limit", 120);
-        // Only the forced 4:3 mode conflicts with full-panel rendering on this screen.
-        if (prefs.getInt("aspect", 0) == 3) mode.putInt("aspect", 0);
-        mode.putBoolean("odin_native_120_r2", true).apply();
-        crumb("D3 Odin r2: selected 1920x1080, 120 FPS, fixed resolution");
+        if (!prefs.getBoolean("odin_native_120_r2", false) && display[0] == 1920 && display[1] == 1080) {
+            SharedPreferences.Editor mode = prefs.edit()
+                    .putBoolean("handheld", false)
+                    .putBoolean("d3_native_res", true)
+                    .putBoolean("d3_drs", false)
+                    .putInt("d3_upscale", 0)
+                    .putInt("fps_limit", 120);
+            // Only the forced 4:3 mode conflicts with full-panel rendering on this screen.
+            if (prefs.getInt("aspect", 0) == 3) mode.putInt("aspect", 0);
+            mode.putBoolean("odin_native_120_r2", true).apply();
+            crumb("D3 Odin r2: selected 1920x1080, 120 FPS, fixed resolution");
+        }
+        if (!prefs.getBoolean("odin_r3_defaults", false)) {
+            prefs.edit()
+                    .putInt("d3_aniso_level", 16)
+                    .putBoolean("d3_aniso", true)
+                    .putBoolean("d3_shadows", true)
+                    .putBoolean("odin_r3_defaults", true)
+                    .apply();
+            crumb("D3 Odin r3: enabled 16x AF and 2048px shadows");
+        }
     }
 
     private void applyDoomSettings() {
@@ -523,7 +610,9 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
                 // Anisotropic filtering x4 (xbg_game.cpp namespace aniso, off by default: more texture reads, PowerVR drivers without it stay off) and
                 // upscale to the screen (vulkan_present.cpp namespace upscale: 0 = the compositor stretch, auto = FSR 1 (GSR dropped 15.11));
                 // both also switched live from the gear (nativeSetAniso / nativeSetUpscale)
-                Os.setenv("DM_GFX_ANISO", p.getBoolean("d3_aniso", false) ? "4" : "0", true);
+                Os.setenv("DM_GFX_ANISO", String.valueOf(d3AnisoLevel(p)), true);
+                Os.setenv("DM_GFX_LOD_BIAS", String.format(java.util.Locale.US, "%.1f", d3LodTenths(p) / 10.0), true);
+                Os.setenv("DM_D3_SHADOWS", p.getBoolean("d3_shadows", false) ? "1" : "0", true);
                 Os.setenv("DM_GFX_UPSCALE", p.getInt("d3_upscale", 0) == 1 ? "auto" : "0", true);
                 // The game's dynamic resolution (hle_d3_drs.c, issue #23): on = its own DRS (3D down to 0.7 when the GPU is late), off = always
                 // full resolution; also switched live from the gear (nativeSetD3Drs)
@@ -544,8 +633,8 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
                 // Gear "Controller face buttons" (issue #36, pref d3_pad_layout): 0 by position as on the Switch (bottom = B), 1 by the printed
                 // letter (an Xbox pad's A = A); also live from the gear (nativeSetPadLayout); the pause menu follows it (PauseMenu.byLetter)
                 { final boolean byLetter = p.getInt("d3_pad_layout", 0) == 1; Os.setenv("DM_PAD_LAYOUT", byLetter ? "label" : "position", true); PauseMenu.byLetter = byLetter; }
-                // Camera zoom-out (hle_d3_zoom.c, issue #31): 100..140 %, a wider view of the gameplay camera; also live from the gear (nativeSetD3Zoom)
-                Os.setenv("DM_D3_ZOOM", String.valueOf(Math.max(100, Math.min(140, p.getInt("d3_zoom", 100)))), true);
+                // Camera zoom (hle_d3_zoom.c, issue #31): 70..140 %, live via nativeSetD3Zoom
+                Os.setenv("DM_D3_ZOOM", String.valueOf(Math.max(70, Math.min(140, p.getInt("d3_zoom", 100)))), true);
                 // Widescreen only: loading screens' 16:9 art presented alone, stretched to the screen (hle_d3.c ls_present_crop)
                 Os.setenv("DM_D3_WIDE_STRETCH_LOADING", p.getBoolean("d3_stretch_loading", true) ? "1" : "0", true);
                 // Gear "Write logs" (issue #19, CrashLog.logsOn): off keeps boot.log in the private runtime dir (jni_android.c log_init)
@@ -964,6 +1053,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
         return createConfigurationContext(c);
     }
     private static int indexOf(String[] v, String x) { for (int i = 0; i < v.length; i++) if (v[i].equals(x)) return i; return 0; }
+    private static int indexOf(int[] v, int x) { for (int i = 0; i < v.length; i++) if (v[i] == x) return i; return 0; }
     private static String when(android.content.Context ui, int label, boolean now) {
         return ui.getString(R.string.d3_label_fmt, ui.getString(label), ui.getString(now ? R.string.d3_when_now : R.string.d3_when_next));
     }
@@ -1009,9 +1099,19 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
             heading(box, when(ui, R.string.d3_upscale, true));
             RadioGroup upG = radios(box, new String[] {ui.getString(R.string.d3_off), ui.getString(R.string.d3_upscale_auto)}, 9600, Math.max(0, Math.min(1, p.getInt("d3_upscale", 0))), true);
             note(box, ui.getString(R.string.d3_upscale_note));
-            // Anisotropic filtering x4 (xbg_game.cpp namespace aniso); live
-            CheckBox anisoC = new CheckBox(this); anisoC.setText(when(ui, R.string.d3_aniso, true)); anisoC.setChecked(p.getBoolean("d3_aniso", false)); box.addView(anisoC);
+            // Anisotropic filtering (xbg_game.cpp namespace aniso): Off / 4x / 8x / 16x; live
+            heading(box, when(ui, R.string.d3_aniso_title, true));
+            int anisoAt = indexOf(D3_ANISO_LEVELS, d3AnisoLevel(p));
+            RadioGroup anisoG = radios(box, new String[] {ui.getString(R.string.d3_off), "4×", "8×", "16×"}, 8600, anisoAt < 0 ? 0 : anisoAt, true);
             note(box, ui.getString(R.string.d3_aniso_note));
+            // Texture LOD bias (xbg_game.cpp namespace lodbias): Off / -0.5 / -1.0; live
+            heading(box, when(ui, R.string.d3_lod_bias, true));
+            int lodAt = indexOf(D3_LOD_TENTHS, d3LodTenths(p));
+            RadioGroup lodG = radios(box, new String[] {ui.getString(R.string.d3_off), "-0.5", "-1.0"}, 8700, lodAt < 0 ? 0 : lodAt, true);
+            note(box, ui.getString(R.string.d3_lod_bias_note));
+            // Sharper shadows (2048x2048 shadow map + 500 MB graphics heap, hle_d3_clock.c DM_D3_SHADOWS); next launch
+            CheckBox shadowC = new CheckBox(this); shadowC.setText(when(ui, R.string.d3_shadows, false)); shadowC.setChecked(p.getBoolean("d3_shadows", false)); box.addView(shadowC);
+            note(box, ui.getString(R.string.d3_shadows_note));
             // The game's dynamic resolution (hle_d3_drs.c DM_D3_DRS); live
             CheckBox drsC = new CheckBox(this); drsC.setText(when(ui, R.string.d3_drs, true)); drsC.setChecked(p.getBoolean("d3_drs", true)); box.addView(drsC);
             note(box, ui.getString(R.string.d3_drs_note));
@@ -1019,15 +1119,16 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
             heading(box, when(ui, R.string.d3_present, false));
             RadioGroup presentG = radios(box, new String[] {ui.getString(R.string.d3_present_auto), ui.getString(R.string.d3_present_on), ui.getString(R.string.d3_off)}, 9700, Math.max(0, Math.min(2, p.getInt("d3_present", 0))), true);
             note(box, ui.getString(R.string.d3_present_note));
-            // Camera zoom-out (hle_d3_zoom.c DM_D3_ZOOM, issue #31): 100..140 %, saved and applied live while the slider moves
-            final int zoomWas = Math.max(100, Math.min(140, p.getInt("d3_zoom", 100)));
+            // Camera zoom (hle_d3_zoom.c DM_D3_ZOOM): 70..140 %, saved and applied live while the slider moves
+            final int zoomWas = Math.max(70, Math.min(140, p.getInt("d3_zoom", 100)));
             final TextView zoomT = heading(box, ui.getString(R.string.d3_label_fmt, ui.getString(R.string.d3_zoom, zoomWas), ui.getString(R.string.d3_when_now)));
-            android.widget.SeekBar zoomS = new android.widget.SeekBar(this); zoomS.setMax(40); zoomS.setProgress(zoomWas - 100); box.addView(zoomS);
+            android.widget.SeekBar zoomS = new android.widget.SeekBar(this); zoomS.setMax(70); zoomS.setProgress(zoomWas - 70); box.addView(zoomS);
             zoomS.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
                 public void onProgressChanged(android.widget.SeekBar sb, int v, boolean user) {
-                    zoomT.setText(ui.getString(R.string.d3_label_fmt, ui.getString(R.string.d3_zoom, v + 100), ui.getString(R.string.d3_when_now)));
-                    p.edit().putInt("d3_zoom", v + 100).apply();
-                    if (libraryLoaded && started) try { nativeSetD3Zoom(v + 100); } catch (UnsatisfiedLinkError e) { /* an older library */ }
+                    int pct = v + 70;
+                    zoomT.setText(ui.getString(R.string.d3_label_fmt, ui.getString(R.string.d3_zoom, pct), ui.getString(R.string.d3_when_now)));
+                    p.edit().putInt("d3_zoom", pct).apply();
+                    if (libraryLoaded && started) try { nativeSetD3Zoom(pct); } catch (UnsatisfiedLinkError e) { /* an older library */ }
                 }
                 public void onStartTrackingTouch(android.widget.SeekBar sb) {}
                 public void onStopTrackingTouch(android.widget.SeekBar sb) {}
@@ -1134,13 +1235,17 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
             });
             android.widget.ScrollView scroll = new android.widget.ScrollView(this); scroll.addView(box);
             Runnable save = () -> {
+                final int anisoLv = D3_ANISO_LEVELS[picked(anisoG, 8600, D3_ANISO_LEVELS.length)];
+                final int lodTenths = D3_LOD_TENTHS[picked(lodG, 8700, D3_LOD_TENTHS.length)];
                 p.edit().putString("ui_lang", D3_UI_LANGS[picked(uiG, 9100, D3_UI_LANGS.length)]).putString("lang", D3_LANG_CODES[picked(langG, 5000, D3_LANG_CODES.length)])
                     .putBoolean("handheld", picked(modeG, 1000, 2) == 1).putInt("aspect", picked(aspG, 8000, 4))
                     .putInt("sharpen", picked(sh, 2000, SHARPEN_STOPS.length)).putInt("fps_limit", D3_FPS_LIMITS[picked(fpsLim, 8500, D3_FPS_LIMITS.length)])
                     .putString("driver", driverPicked(drvNames, drvG)).putBoolean("rumble", rumble.isChecked())
                     .putBoolean("d3_stretch_loading", stretchL.isChecked()).putBoolean("d3_logs", logsC.isChecked())
                     .putInt("mp_pads", picked(mpG, 9400, 3)).putBoolean("mp_lan", lanC.isChecked()).putInt("cpu_cores", picked(cpuG, 9500, D3_CPU_MODES.length))
-                    .putBoolean("d3_native_res", nativeC.isChecked()).putInt("d3_upscale", picked(upG, 9600, 2)).putBoolean("d3_aniso", anisoC.isChecked())
+                    .putBoolean("d3_native_res", nativeC.isChecked()).putInt("d3_upscale", picked(upG, 9600, 2))
+                    .putInt("d3_aniso_level", anisoLv).putBoolean("d3_aniso", anisoLv > 0)
+                    .putInt("d3_lod_bias", lodTenths).putBoolean("d3_shadows", shadowC.isChecked())
                     .putBoolean("d3_drs", drsC.isChecked()).putInt("d3_present", picked(presentG, 9700, 3)).putInt("d3_pad_layout", picked(padLayG, 9800, 2)).apply();
                 PauseMenu.byLetter = picked(padLayG, 9800, 2) == 1;
                 // [pace-vote] the limit applies at once (hle_nvn.c nvn_present_cap_set; the window's vote and display mode follow); only a real
@@ -1148,7 +1253,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
                 if (libraryLoaded && started && d3FpsLimit() != fpsWas) PaceVote.setCap(d3FpsLimit());
                 if (libraryLoaded && started) try { nativeSetPadLayout(PauseMenu.byLetter); } catch (UnsatisfiedLinkError e) { /* an older library */ }
                 if (libraryLoaded && started) try { nativeCpuCores(d3CpuCores()); } catch (UnsatisfiedLinkError e) { /* a library without the module */ }
-                if (libraryLoaded && started) try { nativeSetAniso(anisoC.isChecked() ? 4 : 0); nativeSetUpscale(picked(upG, 9600, 2)); } catch (UnsatisfiedLinkError e) { /* an older library */ }
+                if (libraryLoaded && started) try { nativeSetAniso(anisoLv); nativeSetLodBias(lodTenths); nativeSetUpscale(picked(upG, 9600, 2)); } catch (UnsatisfiedLinkError e) { /* an older library */ }
                 if (libraryLoaded && started) try { nativeSetD3Drs(drsC.isChecked()); } catch (UnsatisfiedLinkError e) { /* an older library */ }
                 cp.edit().putBoolean("fps", fps.isChecked()).putBoolean(FpsOverlay.PREF_DOT, fpsDot.isChecked()).putBoolean("d3_icons", iconsC.isChecked()).putBoolean("d3_hide_sticks", hideSt.isChecked()).putFloat("move_dz", DEADZONES[picked(dz, 4000, DEADZONES.length)])
                     .putInt("gear_mode", picked(gearG, 9000, D3_GEAR_LABELS.length)).putInt("d3_menu_swipe", picked(swG, 9300, 2)).apply();
@@ -1670,8 +1775,59 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
         return (source & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD || (source & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
             || (source & InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD;
     }
+    @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        if (D3 && started && inputDialog == null && (front == null || !front.isOpen())
+            && (d3Pad == null || !d3Pad.editing())) {
+            int action = e.getActionMasked();
+            if (action == MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount() == 2) {
+                float dx = e.getX(0) - e.getX(1), dy = e.getY(0) - e.getY(1);
+                pinchStartDist = (float) Math.hypot(dx, dy);
+                pinchStartZoom = Math.max(70, Math.min(140, doomPrefs().getInt("d3_zoom", 100)));
+                return true;
+            } else if (action == MotionEvent.ACTION_MOVE && e.getPointerCount() == 2 && pinchStartDist > 40f) {
+                float dx = e.getX(0) - e.getX(1), dy = e.getY(0) - e.getY(1);
+                float curDist = (float) Math.hypot(dx, dy);
+                if (curDist > 20f) {
+                    applyLiveZoom(Math.round(pinchStartZoom * (pinchStartDist / curDist)));
+                }
+                return true;
+            } else if (action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                pinchStartDist = 0f;
+            }
+        } else {
+            pinchStartDist = 0f;
+        }
+        return super.dispatchTouchEvent(e);
+    }
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
-        if (front != null && front.key(e)) return true;   // [front] the pause menu: Back / Home / Menu, its navigation; nothing reaches a held game
+        if (front != null && front.key(e)) { clearZoomMod(); return true; }   // [front] the pause menu: Back / Home / Menu, its navigation; nothing reaches a held game
+        if (D3 && started && inputDialog == null && (front == null || !front.isOpen())) {
+            int kc = e.getKeyCode(), act = e.getAction();
+            if (kc == KeyEvent.KEYCODE_BUTTON_THUMBL) {
+                if (act == KeyEvent.ACTION_DOWN) zoomL3Held = true;
+                else if (act == KeyEvent.ACTION_UP) { zoomL3Held = false; if (!zoomModActive()) stopZoomRepeat(); }
+            } else if (kc == KeyEvent.KEYCODE_BUTTON_L2) {
+                if (act == KeyEvent.ACTION_DOWN) zoomL2KeyHeld = true;
+                else if (act == KeyEvent.ACTION_UP) { zoomL2KeyHeld = false; if (!zoomModActive()) stopZoomRepeat(); }
+            } else if (zoomModActive()) {
+                if (kc == KeyEvent.KEYCODE_DPAD_UP) {
+                    if (act == KeyEvent.ACTION_DOWN) startZoomRepeat(-1);
+                    else if (act == KeyEvent.ACTION_UP) stopZoomRepeat();
+                    return true;
+                }
+                if (kc == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    if (act == KeyEvent.ACTION_DOWN) startZoomRepeat(1);
+                    else if (act == KeyEvent.ACTION_UP) stopZoomRepeat();
+                    return true;
+                }
+                if (kc == KeyEvent.KEYCODE_BUTTON_THUMBR) {
+                    if (act == KeyEvent.ACTION_DOWN) { stopZoomRepeat(); applyLiveZoom(100); }
+                    return true;
+                }
+            }
+        } else {
+            clearZoomMod();
+        }
         if (DOOM && e.getAction() == KeyEvent.ACTION_DOWN) android.util.Log.i("dm", "[input] java key " + e.getKeyCode() + " source 0x" + Integer.toHexString(e.getSource()) + " device " + e.getDeviceId() + " started " + started + " dialog " + (inputDialog != null));
         if (started && inputDialog == null && (e.getAction() == KeyEvent.ACTION_DOWN || e.getAction() == KeyEvent.ACTION_UP)
             && (controller(e.getDevice(), e.getSource())
@@ -1684,15 +1840,24 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
         return super.dispatchKeyEvent(e);
     }
     @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {
-        if (front != null && front.motion(e)) return true;   // [front] the menu's navigation by hat / stick; a held game gets no axes
+        if (front != null && front.motion(e)) { clearZoomMod(); return true; }   // [front] the menu's navigation by hat / stick; a held game gets no axes
         int src = e.getSource();
         if (started && inputDialog == null && e.getAction() == MotionEvent.ACTION_MOVE && e.getDevice() != null && !e.getDevice().isVirtual()
             && (src & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
+            float lt = Math.max(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE));
+            zoomL2AxisHeld = lt > 0.5f;
+            if (!zoomModActive()) stopZoomRepeat();
+            float hatY = e.getAxisValue(MotionEvent.AXIS_HAT_Y);
+            if (D3 && zoomModActive() && (front == null || !front.isOpen())) {
+                if (hatY < -0.5f) { startZoomRepeat(-1); hatY = 0f; }
+                else if (hatY > 0.5f) { startZoomRepeat(1); hatY = 0f; }
+                else stopZoomRepeat();
+            }
             nativePadAxes(e.getDeviceId(), e.getAxisValue(MotionEvent.AXIS_X), e.getAxisValue(MotionEvent.AXIS_Y),
                 e.getAxisValue(MotionEvent.AXIS_Z), e.getAxisValue(MotionEvent.AXIS_RZ),
                 Math.max(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE)),
                 Math.max(e.getAxisValue(MotionEvent.AXIS_RTRIGGER), e.getAxisValue(MotionEvent.AXIS_GAS)),
-                e.getAxisValue(MotionEvent.AXIS_HAT_X), e.getAxisValue(MotionEvent.AXIS_HAT_Y));
+                e.getAxisValue(MotionEvent.AXIS_HAT_X), hatY);
             if (DOOM && (Math.abs(e.getAxisValue(MotionEvent.AXIS_X)) > 0.5f || Math.abs(e.getAxisValue(MotionEvent.AXIS_Y)) > 0.5f
                 || Math.abs(e.getAxisValue(MotionEvent.AXIS_Z)) > 0.5f || Math.abs(e.getAxisValue(MotionEvent.AXIS_RZ)) > 0.5f
                 || e.getAxisValue(MotionEvent.AXIS_HAT_X) != 0 || e.getAxisValue(MotionEvent.AXIS_HAT_Y) != 0)) padUsed(e.getDeviceId());

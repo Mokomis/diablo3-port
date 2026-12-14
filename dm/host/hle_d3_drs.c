@@ -84,6 +84,7 @@ static void drs_target(uint32_t *w, int32_t *h) {
     ((drs_target_size_t)(void *)(g_base + DRS_TARGET_SIZE))(drs_core(), fake, w, h);
 }
 __attribute__((weak)) int xbg_gpu_policy_family(void);   // xbg_game.cpp: -1 until the device is made, 1 = Adreno (XbgGpuFamily)
+__attribute__((weak)) double dm_pace_cap_hz(void);
 static int drs_align_now(void) {
     if (!g_align_known) {
         const int fam = g_align_env >= 0 ? 0 : xbg_gpu_policy_family ? xbg_gpu_policy_family() : 2 /* no Vulkan engine: not Adreno */;
@@ -97,7 +98,7 @@ static int drs_align_now(void) {
     }
     return g_align;
 }
-static void drs_log_window(const uint32_t *s, float out, uint64_t now) {
+static void drs_log_window(const uint32_t *s, float out, uint64_t now, uint32_t lo_us, uint32_t hi_us) {
     if (!g_win.t0) { g_win.t0 = now; g_win.lo = g_win.hi = out; g_win.last = out; }
     g_win.frames++; g_win.sum += out; g_win.gpu_sum += s[8];
     if (out < g_win.lo) g_win.lo = out;
@@ -107,9 +108,9 @@ static void drs_log_window(const uint32_t *s, float out, uint64_t now) {
     uint32_t w; int32_t h; drs_target(&w, &h);
     float lo, hi, step; memcpy(&lo, &s[3], 4); memcpy(&hi, &s[4], 4); memcpy(&step, &s[7], 4);
     LOG("[d3drs] 10s: DRS %s, scale now %.3f (min %.3f avg %.3f max %.3f, %u changes) -> 3D %ux%u of %ux%d%s, GPU %.2f ms avg "
-        "(game target %.2f..%.2f ms, step %.2f, range %.2f..%.2f), %u frames", atomic_load(&g_drs_off) ? "off (gear / DM_D3_DRS=off)" : "auto",
+        "(target %.2f..%.2f ms, step %.2f, range %.2f..%.2f), %u frames", atomic_load(&g_drs_off) ? "off (gear / DM_D3_DRS=off)" : "auto",
         out, g_win.lo, g_win.frames ? g_win.sum / g_win.frames : 0.0, g_win.hi, g_win.changes, (uint32_t)(out * (float)w), (uint32_t)(out * (float)h), w, (int)h,
-        g_align && !atomic_load(&g_drs_off) ? " aligned" : "", g_win.frames ? g_win.gpu_sum / 1000.0 / g_win.frames : 0.0, s[0] / 1000.0, s[1] / 1000.0, step, lo, hi, g_win.frames);
+        g_align && !atomic_load(&g_drs_off) ? " aligned" : "", g_win.frames ? g_win.gpu_sum / 1000.0 / g_win.frames : 0.0, lo_us / 1000.0, hi_us / 1000.0, step, lo, hi, g_win.frames);
     memset(&g_win, 0, sizeof g_win);
 }
 // The replacement of main 0x3cd10 (void controller(state *s)), on the game's render thread once a frame
@@ -125,14 +126,20 @@ static void drs_tick(uint32_t *s) {
     if (((drs_opt_t)(void *)(g_base + DRS_OPT))(DRS_OPT_OFF)) {   // the game's own "variable resolution off": 1.0 and the scene pass ignores it
         scale = 1.0f; memcpy(&s[6], &scale, 4); s[2] = 0; return;
     }
+    uint32_t lo_us = s[0], hi_us = s[1];
+    double cap = dm_pace_cap_hz ? dm_pace_cap_hz() : 60.0;
+    if (cap > 65.0) {
+        lo_us = (uint32_t)(1e6 / cap * 0.78);
+        hi_us = (uint32_t)(1e6 / cap * 0.90);
+    }
     float *ctl = drs_slot(s), own; memcpy(&own, &s[6], 4);
     if (!ctl) ctl = &own;
     if (atomic_load_explicit(&g_drs_off, memory_order_relaxed)) { *ctl = 1.0f; s[2] = 0; }   // the cooldown cleared: auto resumes at once
     else if (s[2]) s[2]--;
     else {
         float c = *ctl, lo, hi, step; memcpy(&lo, &s[3], 4); memcpy(&hi, &s[4], 4); memcpy(&step, &s[7], 4);
-        if (s[8] < s[0]) { c += step; s[2] = 8; }
-        else if (s[8] > s[1]) { c -= step; s[2] = 8; }
+        if (s[8] < lo_us) { c += step; s[2] = 8; }
+        else if (s[8] > hi_us) { c -= step; s[2] = 8; }
         *ctl = c < lo ? lo : c > hi ? hi : c;   // 0x3ce74: fcsel max, then min
     }
     scale = *ctl;
@@ -147,7 +154,7 @@ static void drs_tick(uint32_t *s) {
         }
     }
     memcpy(&s[6], &scale, 4);
-    drs_log_window(s, scale, drs_now());
+    drs_log_window(s, scale, drs_now(), lo_us, hi_us);
 }
 
 void dm_d3_drs_set(int on);   // jni_android.c nativeSetD3Drs (gear, live)

@@ -32,7 +32,7 @@
 #include <string.h>
 #include <sys/mman.h>
 
-enum { ZM_MIN = 100, ZM_MAX = 140 };
+enum { ZM_MIN = 70, ZM_MAX = 140, ZM_DEFAULT = 100 };
 static int zm_clamp(long v) { return v < ZM_MIN ? ZM_MIN : v > ZM_MAX ? ZM_MAX : (int)v; }
 
 // ---- 1. The camera moved back: the Observer assets' eye offset
@@ -48,7 +48,7 @@ static const struct { uint32_t id; const char *name; } k_obs[] = {
 enum { NOBS = sizeof k_obs / sizeof k_obs[0] };
 static struct { uint8_t *data; float v0[3], dist, last[3]; int have, logged; } g_obs[NOBS];
 static uint8_t *g_zbase;
-static _Atomic int g_dist_pct = ZM_MIN, g_dist_dirty, g_dist_on;
+static _Atomic int g_dist_pct = ZM_DEFAULT, g_dist_dirty, g_dist_on;
 
 static uint64_t zr64(uint64_t a) { return a ? *(const uint64_t *)(uintptr_t)a : 0; }
 static uint32_t zd_sno(uint32_t id) {   // GlobalSNOGet, fast path only (0 = not there yet)
@@ -90,7 +90,7 @@ void dm_d3_zoom_pump(void) {
     static unsigned polls;
     const int dirty = atomic_exchange_explicit(&g_dist_dirty, 0, memory_order_relaxed);
     if (!dirty && ++polls % 60) return;   // about once a second, at once after a change
-    if (atomic_load(&g_dist_pct) == ZM_MIN) { int any = 0; for (int n = 0; n < NOBS; n++) any |= g_obs[n].have; if (!any) return; }   // nothing changed yet: assets untouched
+    if (atomic_load(&g_dist_pct) == ZM_DEFAULT) { int any = 0; for (int n = 0; n < NOBS; n++) any |= g_obs[n].have; if (!any) return; }   // nothing changed yet: assets untouched
     zd_apply();
 }
 
@@ -112,7 +112,7 @@ static const uint32_t k_ret[2] = {0x9400db47 /* bl 0x29b7a0 at 0x264a84 */, 0xb9
 typedef float (*zm_tanf_t)(float);
 static zm_tanf_t g_tanf;
 static uintptr_t g_ret_gameplay;
-static int g_fov_pct = ZM_MIN;
+static int g_fov_pct = ZM_DEFAULT;
 static atomic_int g_fov_logged;
 
 // 0x29b7a0, store for store (offsets in bytes of the 4x4 float matrix)
@@ -162,11 +162,11 @@ static void fov_install(module_t *m, int pct) {
 void dm_d3_zoom_install(void);   // main.c host_preload, after dm_d3_drs_install (before any guest code runs)
 void dm_d3_zoom_install(void) {
     const char *e = getenv("DM_D3_ZOOM"), *f = getenv("DM_D3_FOV_ZOOM");
-    atomic_store(&g_dist_pct, e && *e ? zm_clamp(atol(e)) : ZM_MIN);
+    atomic_store(&g_dist_pct, e && *e ? zm_clamp(atol(e)) : ZM_DEFAULT);
     module_t *m = NULL;
     for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) m = &g_mod[i];
     if (!m) return;
-    if (f && *f && zm_clamp(atol(f)) != ZM_MIN) fov_install(m, zm_clamp(atol(f)));
+    if (f && *f && zm_clamp(atol(f)) != ZM_DEFAULT) fov_install(m, zm_clamp(atol(f)));
     if (m->text_end < ZD_GLOBALSNOGET + sizeof k_globalsnoget || m->size < ZD_GOT_SNO_INDEX + 8 ||
         memcmp(m->base + ZD_GLOBALSNOGET, k_globalsnoget, sizeof k_globalsnoget) || memcmp(m->base + ZD_SNOGET, k_snoget, sizeof k_snoget) ||
         memcmp(m->base + ZD_COPY + 0x34, k_copy, sizeof k_copy)) {

@@ -37,7 +37,12 @@
     <string name="d3_upscale_auto">On (AMD FSR 1)</string>
     <string name="d3_upscale_note">Off: the system stretches the game\'s picture to the screen (soft). Auto: the game scales it itself with an edge-preserving filter (AMD FSR 1): sharper edges and text, a little more GPU work. Works together with Sharpening; not needed with native screen resolution.</string>
     <string name="d3_aniso">Anisotropic filtering ×4</string>
+    <string name="d3_aniso_title">Anisotropic filtering</string>
     <string name="d3_aniso_note">Keeps ground and wall textures sharp in the distance and at an angle (the Switch version has none). A little more GPU work; it may lag or not work on some phones: then turn it off. GPUs without this feature ignore it.</string>
+    <string name="d3_lod_bias">Texture LOD bias</string>
+    <string name="d3_lod_bias_note">Pulls sharper mip levels slightly closer (-0.5 crisp, -1.0 very sharp). Pairs well with 8×/16× anisotropic filtering.</string>
+    <string name="d3_shadows">Sharper shadows (2048×2048)</string>
+    <string name="d3_shadows_note">Doubles shadow map resolution from 1024 to 2048 and expands the graphics heap to 500 MB (~130 MB extra RAM). Crisper character and world shadows.</string>
     <string name="d3_drs">Game dynamic resolution</string>
     <string name="d3_drs_note">On (as on the Switch): when the GPU is busy the game lowers the 3D resolution (down to 70 %) to keep its frame rate; menus and the interface stay sharp. Off: always full resolution, sharper picture but more GPU load (lower fps, more heat on slow phones).</string>
     <string name="d3_cpu_cores">CPU cores (may not work)</string>
@@ -176,8 +181,8 @@
     <string name="d3_loot_noancient">No ancient or primal legendaries</string>
     <string name="d3_speed">Movement speed</string>
     <string name="d3_atkspeed">Attack speed</string>
-    <string name="d3_zoom" formatted="true">Camera zoom-out: %1$d %%</string>
-    <string name="d3_zoom_note">Moves the camera back to show more around the hero: the same angle, the interface keeps its size. 100 % = as on the Switch, about 120 % = as far as on the PC. More of the world on the screen means more GPU load.</string>
+    <string name="d3_zoom" formatted="true">Camera zoom: %1$d %%</string>
+    <string name="d3_zoom_note" formatted="false">Moves the camera closer (70–99 %) or farther back (101–140 %) around the hero: same angle, same interface size. 100 % = Switch, ~120 % = PC.</string>
     <string name="d3_present">Frame output on its own thread</string>
     <string name="d3_present_auto">Auto</string>
     <string name="d3_present_on">On</string>

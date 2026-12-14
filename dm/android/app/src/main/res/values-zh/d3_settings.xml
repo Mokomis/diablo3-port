@@ -37,7 +37,12 @@
     <string name="d3_upscale_auto">开启（AMD FSR 1）</string>
     <string name="d3_upscale_note">关闭：由系统将游戏画面拉伸到屏幕（较柔和）。自动：游戏使用保留边缘的滤镜（AMD FSR 1）自行缩放：边缘和文字更清晰，GPU 负载略增。可与锐化同时使用；开启屏幕原生分辨率时无需此项。</string>
     <string name="d3_aniso">各向异性过滤 ×4</string>
+    <string name="d3_aniso_title">各向异性过滤</string>
     <string name="d3_aniso_note">让远处和斜视角下的地面、墙壁纹理保持清晰（Switch 版没有此功能）。GPU 负载略增；在部分手机上可能卡顿或无效，此时请关闭。不支持此功能的 GPU 会忽略它。</string>
+    <string name="d3_lod_bias">纹理 LOD 偏移</string>
+    <string name="d3_lod_bias_note">使更清晰的 Mipmap 贴图在更远距离生效（-0.5 清晰，-1.0 锐利），适合搭配 8×/16× 各向异性过滤。</string>
+    <string name="d3_shadows">更清晰的阴影 (2048×2048)</string>
+    <string name="d3_shadows_note">将阴影贴图分辨率从 1024 提升至 2048，并将图形堆扩展至 500 MB（额外约 130 MB 内存）。</string>
     <string name="d3_drs">游戏动态分辨率</string>
     <string name="d3_drs_note">开启（与 Switch 相同）：GPU 繁忙时游戏会降低 3D 分辨率（最低 70%）以保持帧率，菜单和界面保持清晰。关闭：始终使用完整分辨率，画面更清晰，但 GPU 负载更高（在较慢的手机上帧率更低、发热更大）。</string>
     <string name="d3_cpu_cores">CPU 核心（可能无效）</string>
@@ -176,8 +181,8 @@
     <string name="d3_loot_noancient">不掉落远古和太古传奇</string>
     <string name="d3_speed">移动速度</string>
     <string name="d3_atkspeed">攻击速度</string>
-    <string name="d3_zoom" formatted="true">镜头拉远：%1$d %%</string>
-    <string name="d3_zoom_note">将镜头向后拉远，显示英雄周围更大的范围：视角不变，界面大小不变。100 % = 与 Switch 相同，约 120 % = 与 PC 版相同。屏幕上显示的场景越多，GPU 负载越高。</string>
+    <string name="d3_zoom" formatted="true">镜头缩放：%1$d %%</string>
+    <string name="d3_zoom_note" formatted="false">拉近（70–99 %）或拉远（101–140 %）英雄周围镜头：视角不变，界面大小不变。100 % = Switch 原版，约 120 % = PC 版。</string>
     <string name="d3_present">在独立线程中输出画面</string>
     <string name="d3_present_auto">自动</string>
     <string name="d3_present_on">开</string>

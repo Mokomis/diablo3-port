@@ -824,6 +824,7 @@ JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeFocus(JNIEnv *env
     dm_haptics_android_foreground(ev == 2 || ev == 3);  // no rumble left running in the background
     dm_aperf_focus(ev);                                 // [adpf-boost] back in front: a workload reset hint at the next present
     dm_cpu_place_focus(ev);                             // [cpu-place] paused in the background, thread masks checked again on the way back
+    { extern void dm_android_vsync_pause(int paused) __attribute__((weak)); if (dm_android_vsync_pause) dm_android_vsync_pause(ev == 0 || ev == 1); }
     if (lifecycle_ready()) {
         dm_lifecycle_post(&g_lifecycle, ev);
         __android_log_print(ANDROID_LOG_INFO, "dm-lifecycle", "UI posted event=%d", ev);
@@ -993,8 +994,9 @@ JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeCpuCores(JNIEnv *
 // [D3] Gear "Anisotropic filtering" (0 off / 4 = x4; xbg_game.cpp namespace aniso) and "Upscale" (0 off / 1 auto; vulkan_present.cpp
 // namespace upscale), both live: the engine applies the level at its next present, the presenter rebuilds its swapchain at the next
 // present; the next start reads DM_GFX_ANISO / DM_GFX_UPSCALE (DmActivity.applyDoomSettings).
-void xbg_set_aniso(int level); void dm_present_set_upscale(int mode);
+void xbg_set_aniso(int level); void dm_present_set_upscale(int mode); void xbg_set_lod_bias(int tenths);
 JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeSetAniso(JNIEnv *env, jclass cls, jint level) { (void)env; (void)cls; LOG("[java] gear: anisotropic filtering %d", (int)level); xbg_set_aniso(level); }
+JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeSetLodBias(JNIEnv *env, jclass cls, jint tenths) { (void)env; (void)cls; LOG("[java] gear: texture LOD bias %.1f", (int)tenths / 10.0); xbg_set_lod_bias((int)tenths); }
 JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeSetUpscale(JNIEnv *env, jclass cls, jint mode) { (void)env; (void)cls; LOG("[java] gear: upscale %d", (int)mode); dm_present_set_upscale(mode); }
 // [D3] Gear "Dynamic resolution" (on = the game's own DRS, off = always full resolution; hle_d3_drs.c), live; the next start reads
 // DM_D3_DRS (DmActivity.applyDoomSettings)

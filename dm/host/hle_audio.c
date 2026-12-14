@@ -364,9 +364,22 @@ static int au_open(aout *a) {   // 0 = 声卡开好了；-1 = 开不了（a->au 
         (int)AAudioStream_getPerformanceMode(a->au), AAudioStream_getFramesPerBurst(a->au), AAudioStream_getBufferSizeInFrames(a->au), AAudioStream_getBufferCapacityInFrames(a->au));
     return 0;
 }
-static int dev_start(aout *a) { return AAudioStream_requestStart(a->au) == AAUDIO_OK ? 0 : -1; }
-static void dev_stop(aout *a) { AAudioStream_requestStop(a->au); }
-static void dev_close(aout *a) { AAudioStream_close(a->au); a->au = NULL; }
+static int dev_start(aout *a) {
+    if (a->au && AAudioStream_requestStart(a->au) == AAUDIO_OK) return 0;
+    if (a->au) { AAudioStream_close(a->au); a->au = NULL; }
+    if (au_open(a) == 0 && a->au && AAudioStream_requestStart(a->au) == AAUDIO_OK) {
+        LOG("audio: AAudio stream reopened on resume");
+        return 0;
+    }
+    return -1;
+}
+static void dev_stop(aout *a) {
+    if (!a->au) return;
+    AAudioStream_requestStop(a->au);
+    aaudio_stream_state_t next = AAUDIO_STREAM_STATE_UNKNOWN;
+    AAudioStream_waitForStateChange(a->au, AAUDIO_STREAM_STATE_STOPPING, &next, 200000000LL);
+}
+static void dev_close(aout *a) { if (a->au) { AAudioStream_close(a->au); a->au = NULL; } }
 #endif
 // 静音接收端：每 5 ms 按 48 kHz 实时消耗
 // Silent sink: consumes in real time at 48 kHz every 5 ms
@@ -490,7 +503,9 @@ void dm_audio_suspend(int on) {
         g_suspended = on; int failed = 0;
         for (int i = 0; i < AOMAX; i++) {
             aout *a = g_aos[i];
-            if (!a || !a->au || atomic_load_explicit(&a->state, memory_order_acquire) != STATE_STARTED) continue;
+            if (!a || atomic_load_explicit(&a->state, memory_order_acquire) != STATE_STARTED) continue;
+            if (on && !a->au) continue;
+            if (!on && !a->au && !real_audio()) continue;
             // 暂停期间改由静音接收端按实时消耗：否则缓冲不再释放，FMOD 输出线程永久等待、游戏音频节奏卡死（来电打断同理）
             // While suspended the silent sink consumes in real time instead: otherwise buffers are no longer released, the FMOD output thread waits forever and the game's audio pacing stalls (same for an incoming call interruption)
             if (on) { dev_stop(a); atomic_store_explicit(&a->null_run, 1, memory_order_release); pthread_create(&a->null_th, NULL, null_sink, a); }

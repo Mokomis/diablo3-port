@@ -1,31 +1,47 @@
-# D3 Odin test build 2
+# D3 Odin (`org.diablo3.odin`)
 
-Based on Desm0nt Diablo III Mobile v0.2.27 at 7ee11fb. The separate application ID is `org.diablo3.odin`. This app uses the same installed game data under `Download/Diablo3Mobile` and the same shared logs and export location. Active saves, preferences and driver caches live in each app's private storage. Finish a session before switching apps. Avoid overwriting exported saves.
+Based on Desm0nt Diablo III Mobile v0.2.27 at `7ee11fb` (`odin/120hz` branch). The separate application ID is `org.diablo3.odin`. This app uses the same installed game data under `Download/Diablo3Mobile` and the same shared logs and export location. Active saves, preferences and driver caches live in each app's private storage. Finish a session before switching apps, and avoid overwriting exported saves.
 
-## Native 1080p
+## Revision 5 highlights
 
-On the first game start with a 1920 × 1080 display, revision 2 enables docked mode, native resolution and the 120 FPS limit. It disables dynamic resolution and upscaling to keep the 3D render target fixed. The forced 4:3 option switches to the normal 16:9 view. Subsequent changes in Settings persist. To return to 900p, clear Native screen resolution, choose Docked, save and restart. There is no need to uninstall or downgrade.
-
-## Frame rate
-
-D3 Odin defaults to 120 FPS. The gear menu offers 30, 60 and 120 under Frame rate limit. Save applies the limit live. Choose 60 if actor movement looks uneven, actions run at the wrong speed, or the device gets hot. The simulation, animation timing and native renderer are unchanged. The upstream in-app update prompt is disabled for this separate package.
+- **Native 1080p / 120 Hz profile:** On first launch on a 1920 × 1080 display, D3 Odin enables docked mode, native resolution (`DM_D3_HEIGHT=native`), `16:9` aspect, 120 FPS limit, disables dynamic resolution and upscaling, and (starting in r3+) enables `16×` anisotropic filtering and `2048×2048` sharper shadows.
+- **True 120 FPS timing (`hle_d3_clock.c`, `d3_clock_tramp.S`):** Fixes the Diablo III Switch 2.7.7 fixed 60 Hz frame clock (`main+0x40810`, half-step 25 units / 1/3000 s when pacing at 115–125 Hz; `DM_D3_CLOCK120=0` disables) and patches `CActorMovement::Interpolate` (`main+0x2b6f40`) to use sub-tick frame time so actor movement interpolates smoothly at 120 Hz.
+- **Hardware VSync phase-lock (`vsync_android.c`):** Uses `AChoreographer_postFrameCallback64` (`DM_VSYNC_PACE=0` disables) so presents lock cleanly to the 120 Hz display cadence.
+- **Graphical upgrades:**
+  - Anisotropic filtering (`Off / 4× / 8× / 16×`, live, `DM_GFX_ANISO`).
+  - Texture LOD bias (`Off / -0.5 / -1.0`, live, `DM_GFX_LOD_BIAS`).
+  - Sharper `2048×2048` shadow map + 500 MB graphics heap (`DM_D3_SHADOWS=1`, next launch).
+  - Full particle/effects in co-op (`DM_D3_COOPFX=1`, default on).
+  - 120 Hz-aware DRS thresholds (`0.78..0.90 × frame_budget`, `6.50..7.50 ms` at 120 Hz).
+- **Extended & live camera zoom (`70%–140%`, `hle_d3_zoom.c`, `DmActivity.java`):**
+  - Settings slider under gear menu (live).
+  - Live in-game adjustment: hold **L2** or **L3** + **D-pad Up/Down**, press **L2/L3 + R3** to reset to `100%`, or **two-finger pinch** on screen during gameplay.
+- **Audio reliability (`hle_audio.c`):** `dev_stop` waits for AAudio `STOPPED`, and `dev_start` automatically reopens disconnected/stale streams on foreground resume.
 
 ## Local build
 
-Use JDK 17, Python 3.11+, Android SDK platform 35 and build tools 35.0.0. Set JAVA_HOME and ANDROID_HOME. The builder reads the standard ARM64 APK from [upstream v0.2.27](https://github.com/Desm0nt/diablo3-port/releases/tag/v0.2.27) in `tools/.runtime/Diablo3-Mobile-v0.2.27-arm64.apk`. It checks the SHA-256 hash, recompiles the Java code and resources, then packages the original native libraries and assets. No game content or console keys go into this build.
+Use JDK 17, Android SDK platform 35, build tools 35.0.0, Android NDK 29 (`29.0.14206865`), and Python 3.11+. Set `JAVA_HOME`, `ANDROID_HOME`, and `NDK`.
+
+Build the native library (`tools/.runtime/build-arm64/libdm.so`):
+
+```sh
+cmake --build tools/.runtime/build-arm64 --target dm -j$(sysctl -n hw.ncpu)
+```
+
+Build and install the APK (reads base ARM64 APK `tools/.runtime/Diablo3-Mobile-v0.2.27-arm64.apk`, packages fresh `libdm.so`, recompiles Java/resources, signs with `tools/.runtime/odin-local.p12`):
 
 ```sh
 python3 tools/build_odin.py
-adb -s SERIAL install --no-incremental -r artifacts/D3-Odin-0.2.27-r2.apk
+adb -s SERIAL install --no-incremental -r artifacts/D3-Odin-0.2.27-r5.apk
 ```
 
-Keep the generated local signing key and password in the ignored tools/.runtime directory private. Retain them for upgrades. The app requires Android's All files access permission to use the shared game folder.
+Keep the generated local signing key and password in the ignored `tools/.runtime` directory private, and retain them for in-place upgrades. The app requires Android's All files access permission to use the shared game folder.
 
 ## Device measurement
 
 ```sh
-python3 tools/odin_fps.py SERIAL --seconds 30
-python3 tools/odin_fps.py SERIAL --stock --seconds 30
+python3 tools/odin_fps.py SERIAL --seconds 15
+python3 tools/odin_fps.py SERIAL --stock --seconds 15
 ```
 
-Measure the foreground package. Keep transitions and steady gameplay in separate samples. SurfaceFlinger reports presentation timestamps. These cannot establish whether the game draws unique poses for every frame. Compare movement, menus, timed actions and audio at 60 and 120 before adopting the new mode for regular play.
+Measure the foreground package, keeping transitions and steady gameplay in separate samples. SurfaceFlinger reports presentation timestamps; check `boot.log` (`[d3clock]`, `[vsync]`, `[d3drs] 10s`, `[perf] ADPF 10s`) to confirm native hooks and GPU/CPU frame times.
