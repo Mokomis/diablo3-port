@@ -61,7 +61,7 @@
     <string name="d3_hdtex_first_build">生成 2× 高清贴图…</string>
     <string name="d3_hdtex_first_skip">暂不</string>
     <string name="odin_profile_title">选择 Odin 3 画质预设</string>
-    <string name="odin_profile_msg">Odin 3 最高画质开启 2560×1440 超采样、锁定 120 Hz、16× 各向异性、−0.5 LOD 偏移、2048px 阴影、关闭 FXAA、OLED 浓郁色彩与去色带以及低延迟直出。随时可在 ⚙ 设置菜单中调整。</string>
+    <string name="odin_profile_msg">Odin 3 最高画质开启 2560×1440 超采样、锁定 120 Hz、16× 各向异性、−0.5 LOD 偏移、2048px 阴影、关闭 FXAA、OLED 浓郁色彩与去色带、低延迟直出以及 PC 级 ×1.5 怪物密度。随时可在 ⚙ 设置菜单中调整。</string>
     <string name="odin_profile_max">Odin 3 最高画质</string>
     <string name="odin_profile_std">标准 1080p</string>
     <string name="d3_grade_title">OLED 色彩与去色带</string>

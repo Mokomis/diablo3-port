@@ -60,7 +60,7 @@
     <string name="d3_hdtex_first_build">Собрать 2× HD-текстуры…</string>
     <string name="d3_hdtex_first_skip">Не сейчас</string>
     <string name="odin_profile_title">Выберите профиль графики Odin 3</string>
-    <string name="odin_profile_msg">Макс. качество Odin 3 включает суперсэмплинг 2560×1440, 120 Гц, AF 16×, LOD −0.5, тени 2048px, без FXAA, OLED-цвет и дебандинг, а также прямой вывод с низкой задержкой. Любую настройку можно изменить в меню ⚙.</string>
+    <string name="odin_profile_msg">Макс. качество Odin 3 включает суперсэмплинг 2560×1440, 120 Гц, AF 16×, LOD −0.5, тени 2048px, без FXAA, OLED-цвет и дебандинг, прямой вывод с низкой задержкой и плотность монстров ×1.5 (как на ПК). Любую настройку можно изменить в меню ⚙.</string>
     <string name="odin_profile_max">Макс. качество Odin 3</string>
     <string name="odin_profile_std">Стандарт 1080p</string>
     <string name="d3_grade_title">OLED-цвет и дебандинг</string>

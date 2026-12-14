@@ -596,6 +596,12 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
                     .apply();
             crumb("D3 Odin r3: enabled 16x AF and 2048px shadows");
         }
+        if (!prefs.getBoolean("odin_r12_density", false)) {
+            SharedPreferences.Editor dEd = prefs.edit().putBoolean("odin_r12_density", true);
+            if (!prefs.contains("d3_density")) dEd.putString("d3_density", "1.5");
+            dEd.apply();
+            crumb("D3 Odin r12: defaulted monster density to x1.5 (PC-like)");
+        }
     }
 
     private void applyDoomSettings() {
@@ -1201,12 +1207,14 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
                     .putBoolean("d3_fxaa", false)
                     .putInt("d3_grade", 1)
                     .putInt("d3_present", 2)
+                    .putString("d3_density", "1.5")
                     .putBoolean("odin_native_120_r2", true)
                     .putBoolean("odin_r3_defaults", true)
+                    .putBoolean("odin_r12_density", true)
                     .putBoolean("odin_profile_chosen", true);
                 if (p.getInt("aspect", 0) == 3) ed.putInt("aspect", 0);
                 ed.apply();
-                crumb("D3 Odin: selected Odin 3 Max Quality profile (1440p, 120 Hz, 16x AF, -0.5 LOD, 2048px shadows, FXAA off, OLED Rich, inline present)");
+                crumb("D3 Odin: selected Odin 3 Max Quality profile (1440p, 120 Hz, 16x AF, -0.5 LOD, 2048px shadows, FXAA off, OLED Rich, inline present, PC-like monster density x1.5)");
                 odinProfilePromptShowing = false;
                 startHost();
             })

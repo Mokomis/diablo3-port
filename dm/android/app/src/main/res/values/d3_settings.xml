@@ -61,7 +61,7 @@
     <string name="d3_hdtex_first_build">Build 2× HD Textures…</string>
     <string name="d3_hdtex_first_skip">Not now</string>
     <string name="odin_profile_title">Choose Odin 3 Graphics Profile</string>
-    <string name="odin_profile_msg">Odin 3 Max Quality enables 2560×1440 supersampling, locked 120 Hz, 16× AF, −0.5 LOD bias, 2048px shadows, FXAA Off, OLED Rich grading &amp; debanding, and low-latency inline present. You can adjust any setting anytime in the ⚙ menu.</string>
+    <string name="odin_profile_msg">Odin 3 Max Quality enables 2560×1440 supersampling, locked 120 Hz, 16× AF, −0.5 LOD bias, 2048px shadows, FXAA Off, OLED Rich grading &amp; debanding, low-latency inline present, and PC-like ×1.5 monster density. You can adjust any setting anytime in the ⚙ menu.</string>
     <string name="odin_profile_max">Odin 3 Max Quality</string>
     <string name="odin_profile_std">Standard 1080p</string>
     <string name="d3_grade_title">OLED color &amp; debanding</string>
