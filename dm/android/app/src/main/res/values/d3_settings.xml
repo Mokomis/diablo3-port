@@ -60,6 +60,10 @@
     <string name="d3_hdtex_first_msg">D3 Odin can upscale the game\'s textures and normal maps 2× on this device before starting (needs ~4–5 GB free space). You can also build or toggle this anytime later in the ⚙ settings menu.</string>
     <string name="d3_hdtex_first_build">Build 2× HD Textures…</string>
     <string name="d3_hdtex_first_skip">Not now</string>
+    <string name="odin_profile_title">Choose Odin 3 Graphics Profile</string>
+    <string name="odin_profile_msg">Odin 3 Max Quality enables 2560×1440 supersampling, locked 120 Hz, 16× AF, −0.5 LOD bias, 2048px shadows, FXAA Off, OLED Rich grading &amp; debanding, and low-latency inline present. You can adjust any setting anytime in the ⚙ menu.</string>
+    <string name="odin_profile_max">Odin 3 Max Quality</string>
+    <string name="odin_profile_std">Standard 1080p</string>
     <string name="d3_grade_title">OLED color &amp; debanding</string>
     <string name="d3_grade_rich">OLED Rich</string>
     <string name="d3_grade_filmic">Filmic ACES</string>

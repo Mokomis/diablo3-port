@@ -1165,6 +1165,49 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
         };
         h.postDelayed(poll, 250);
     }
+    private boolean odinProfilePromptShowing = false;
+    private boolean maybePromptOdinProfileOnFirstStart() {
+        if (odinProfilePromptShowing) return true;
+        SharedPreferences p = doomPrefs();
+        if (p.getBoolean("odin_profile_chosen", false) || p.getBoolean("odin_native_120_r2", false)) return false;
+        odinProfilePromptShowing = true;
+        android.content.Context ui = d3Ui();
+        new AlertDialog.Builder(this)
+            .setTitle(ui.getString(R.string.odin_profile_title))
+            .setMessage(ui.getString(R.string.odin_profile_msg))
+            .setCancelable(false)
+            .setPositiveButton(ui.getString(R.string.odin_profile_max), (d, w) -> {
+                SharedPreferences.Editor ed = p.edit()
+                    .putBoolean("handheld", false)
+                    .putBoolean("d3_native_res", false)
+                    .putInt("d3_res_tier", 4)
+                    .putBoolean("d3_drs", false)
+                    .putInt("d3_upscale", 0)
+                    .putInt("fps_limit", 120)
+                    .putInt("d3_aniso_level", 16)
+                    .putBoolean("d3_aniso", true)
+                    .putInt("d3_lod_bias", -5)
+                    .putBoolean("d3_shadows", true)
+                    .putBoolean("d3_fxaa", false)
+                    .putInt("d3_grade", 1)
+                    .putInt("d3_present", 2)
+                    .putBoolean("odin_native_120_r2", true)
+                    .putBoolean("odin_r3_defaults", true)
+                    .putBoolean("odin_profile_chosen", true);
+                if (p.getInt("aspect", 0) == 3) ed.putInt("aspect", 0);
+                ed.apply();
+                crumb("D3 Odin: selected Odin 3 Max Quality profile (1440p, 120 Hz, 16x AF, -0.5 LOD, 2048px shadows, FXAA off, OLED Rich, inline present)");
+                odinProfilePromptShowing = false;
+                startHost();
+            })
+            .setNegativeButton(ui.getString(R.string.odin_profile_std), (d, w) -> {
+                p.edit().putBoolean("odin_profile_chosen", true).apply();
+                odinProfilePromptShowing = false;
+                startHost();
+            })
+            .show();
+        return true;
+    }
     private boolean hdTexPromptShowing = false;
     private boolean maybePromptHdTexOnFirstStart() {
         if (hdTexPromptShowing) return true;
@@ -1710,6 +1753,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
         File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
         if (!DOOM && !libraryLoaded && !ensureImported(new File(downloads, "S2X/D2R Mobile/android"))) return;
         if (gameFrame.getParent() == null) setContentView(gameFrame);
+        if (D3 && ODIN && !libraryLoaded && maybePromptOdinProfileOnFirstStart()) return;
         if (!libraryLoaded) {
             // 与 jni_android.c 选运行目录同一条规则：内部目录有主程序就用内部目录，否则用外部私有目录
             // Same rule as jni_android.c's choice of runtime directory: internal storage when it has the main module, otherwise external private storage

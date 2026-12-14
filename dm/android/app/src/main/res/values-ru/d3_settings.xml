@@ -59,6 +59,10 @@
     <string name="d3_hdtex_first_msg">D3 Odin может один раз увеличить текстуры и карты нормалей в 2× на этом устройстве перед запуском (нужно ~4–5 ГБ свободного места). Вы также можете собрать или включить их позже в меню ⚙.</string>
     <string name="d3_hdtex_first_build">Собрать 2× HD-текстуры…</string>
     <string name="d3_hdtex_first_skip">Не сейчас</string>
+    <string name="odin_profile_title">Выберите профиль графики Odin 3</string>
+    <string name="odin_profile_msg">Макс. качество Odin 3 включает суперсэмплинг 2560×1440, 120 Гц, AF 16×, LOD −0.5, тени 2048px, без FXAA, OLED-цвет и дебандинг, а также прямой вывод с низкой задержкой. Любую настройку можно изменить в меню ⚙.</string>
+    <string name="odin_profile_max">Макс. качество Odin 3</string>
+    <string name="odin_profile_std">Стандарт 1080p</string>
     <string name="d3_grade_title">OLED-цвет и дебандинг</string>
     <string name="d3_grade_rich">Насыщ. OLED</string>
     <string name="d3_grade_filmic">Кино ACES</string>
