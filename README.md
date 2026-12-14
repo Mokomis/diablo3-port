@@ -4,13 +4,13 @@ A high-refresh, high-clarity Android fork of [Desm0nt/diablo3-port](https://gith
 
 Full technical notes, build steps, and revision history: **[docs/ODIN.md](docs/ODIN.md)**.
 
-### What's New in D3 Odin (R1–R11)
+### What's New in D3 Odin (R1–R12)
 
 - **True 120 Hz Gameplay:** Fixed half-step 120 Hz frame clock, sub-tick `CActorMovement::Interpolate`, hardware `AChoreographer` VSync phase-lock, and real-time Identify / Legendary Gem upgrade bar timing (2.5 s at 120 FPS).
 - **Supersampling & Crisp Edges:** Resolution tiers up to **2560×1440** with Vulkan linear downsampling (`120.2 FPS` locked on Odin 3 Portal), **Console FXAA blur bypass**, `2048×2048` sharper shadows (up to 672–800 MB graphics heap), `16×` anisotropic filtering, live texture LOD bias (`0.0 / −0.5 / −1.0`), and full co-op effects.
 - **Live OLED Color Grading & 8-bit Debanding:** Present-stage Vulkan compute pass with interleaved-gradient debanding and live `Off / OLED Rich / Filmic ACES` presets.
 - **Odin 3 First-Startup Profile & Low-Latency Present:** One-time first-launch selector for **Odin 3 Max Quality** vs. **Standard 1080p**, plus verified low-latency inline presentation (`overlap=1`, `present-thread=0`).
-- **Smoothness & QoL:** 64 MB small-file LRU read cache, live camera zoom (`70%–140%` via gear slider, L2/L3 + D-pad, or two-finger pinch), AAudio foreground-resume fix, live **Auto-Cast Skills** (`A / B / X / Y / R / ZR` with configurable interval, auto-pauses in menus), and **Damage Multiplier** (`×2`–`×10,000`).
+- **Smoothness & QoL:** 64 MB small-file LRU read cache, live camera zoom (`70%–140%` via gear slider, L2/L3 + D-pad, or two-finger pinch), AAudio foreground-resume fix, live **Monster Density** (`×1.5` PC-like up to `×5`), live **Auto-Cast Skills** (`A / B / X / Y / R / ZR` with configurable interval, auto-pauses in menus), and **Damage Multiplier** (`×2`–`×10,000`).
 
 ### On-Device 2× AI HD Textures & NPU / GPU Compute
 

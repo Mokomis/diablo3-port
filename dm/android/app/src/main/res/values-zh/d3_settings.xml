@@ -227,6 +227,9 @@
     <string name="d3_pad_layout_letter">按字母（Xbox：A = A）</string>
     <string name="d3_pad_layout_note">游戏中把手柄的哪个键当作 A。同 Switch：按位置，下方键 = B，右侧键 = A（在 Xbox 手柄上游戏的 A 是 B 键）。按字母：印着 A 的键就是 A，印着 X 的键就是 X。暂停菜单也随之改变。</string>
     <string name="d3_dmg_mult">伤害倍率（对怪物）</string>
+    <string name="d3_density">怪物密度（普通怪群）</string>
+    <string name="d3_density_pc">×1.5（接近 PC 版密度）</string>
+    <string name="d3_density_note">倍增秘境、地下城和野外普通怪群的数量（精英、首领和剧情战斗保持不变）。进入新区域时生效，即时应用。</string>
     <string name="d3_autocast_title">技能自动施放</string>
     <string name="d3_autocast_interval">自动施放间隔</string>
     <string name="d3_autocast_note">在战斗中自动按勾选的技能键，无需反复按键即可保持冷却增益常驻。打开菜单或加载时自动暂停。</string>

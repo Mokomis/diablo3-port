@@ -2,6 +2,10 @@
 
 Based on Desm0nt Diablo III Mobile v0.2.27 at `7ee11fb` (`odin/120hz` branch). The separate application ID is `org.diablo3.odin`. This app uses the same installed game data under `Download/Diablo3Mobile` and the same shared logs and export location. Active saves, preferences and driver caches live in each app's private storage. Finish a session before switching apps, and avoid overwriting exported saves.
 
+## Revision 12 highlights
+
+- **Live Monster Density Multiplier (`hle_d3_mods.c`, `d3_clock_tramp.S`, `jni_android.c`, `DmActivity.java`):** Gear → **Mods / cheats** adds live **Monster density** (`Off / ×1.5 (PC-like) / ×2 / ×3 / ×5`), hooking `sActorAddForSpawnItem` (`main+0x94d8a4`) to scale ordinary monster pack sizes (elites, bosses, and scripted encounters stay untouched, capped at `200`).
+
 ## Revision 11 highlights
 
 - **120 Hz real-time Identify & Legendary Gem bar timing (`hle_d3_clock.c`):** Hooks `UIInventory::Console::GetIdentifyingProgress` (`main+0x206340`, ported from `Diablo3Recomp` #61) so identify and gem upgrade bars take true `2.5 s` at 120 FPS (automatically yields when Instant Crafting is enabled).
@@ -51,7 +55,7 @@ Build and install the APK (reads base ARM64 APK `tools/.runtime/Diablo3-Mobile-v
 
 ```sh
 python3 tools/build_odin.py
-adb -s SERIAL install --no-incremental -r artifacts/D3-Odin-0.2.27-r11.apk
+adb -s SERIAL install --no-incremental -r artifacts/D3-Odin-0.2.27-r12.apk
 ```
 
 Keep the generated local signing key and password in the ignored `tools/.runtime` directory private, and retain them for in-place upgrades. The app requires Android's All files access permission to use the shared game folder.

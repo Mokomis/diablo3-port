@@ -1010,6 +1010,9 @@ JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeSetD3Zoom(JNIEnv 
 // [D3] Auto-cast skills (hle_d3_ui.c), live while playing
 void dm_d3_set_autocast(uint32_t mask, int interval_ms) __attribute__((weak));
 JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeSetAutoCast(JNIEnv *env, jclass cls, jint mask, jint intervalMs) { (void)env; (void)cls; if (dm_d3_set_autocast) dm_d3_set_autocast((uint32_t)mask, (int)intervalMs); }
+// [D3] Monster density multiplier (hle_d3_mods.c), live
+void dm_d3_set_density(float mult) __attribute__((weak));
+JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeSetDensity(JNIEnv *env, jclass cls, jfloat mult) { (void)env; (void)cls; if (dm_d3_set_density) dm_d3_set_density((float)mult); }
 // [D3] On-device 2x AI HD texture pack builder (d3_hdtex.c + d3_hdtex_vk.cpp)
 #include "../host/d3_hdtex.h"
 JNIEXPORT jint JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeHdTexStart(JNIEnv *env, jclass cls, jstring romfs, jstring weights, jint preset) {

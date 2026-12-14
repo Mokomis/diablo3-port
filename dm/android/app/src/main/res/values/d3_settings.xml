@@ -227,6 +227,9 @@
     <string name="d3_pad_layout_letter">By letter (Xbox: A = A)</string>
     <string name="d3_pad_layout_note">Which controller button is A in the game. As on Switch: by position, the bottom button is B and the right one is A (on an Xbox pad the game\'s A is the B key). By letter: the button printed A is A, the one printed X is X. The pause menu follows it.</string>
     <string name="d3_dmg_mult">Damage multiplier (vs monsters)</string>
+    <string name="d3_density">Monster density (ordinary packs)</string>
+    <string name="d3_density_pc">×1.5 (PC-like density)</string>
+    <string name="d3_density_note">Multiplies ordinary monster pack sizes across rifts, dungeons, and the open world (elites, bosses, and scripted fights stay untouched). Takes effect for newly entered areas. Applies live.</string>
     <string name="d3_autocast_title">Auto-cast skills</string>
     <string name="d3_autocast_interval">Auto-cast interval</string>
     <string name="d3_autocast_note">Automatically pulses checked skill buttons during combat so cooldown buffs stay active without mashing buttons. Pauses automatically in menus and loading screens.</string>

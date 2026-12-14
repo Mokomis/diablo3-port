@@ -94,6 +94,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     static native void nativeSetGrade(int mode);        // [D3] gear "OLED color & debanding": 0 off, 1 rich, 2 filmic (live; vulkan_present.cpp)
     static native void nativeSetD3Zoom(int percent);    // [D3] gear "Camera zoom" 70..140 % (live; hle_d3_zoom.c, issue #31)
     static native void nativeSetAutoCast(int mask, int intervalMs);   // [D3] mods "Auto-cast skills" (live; hle_d3_ui.c)
+    static native void nativeSetDensity(float mult);                  // [D3] mods "Monster density" (live; hle_d3_mods.c)
     static native void nativeSetD3Drs(boolean on);      // [D3] gear "Game dynamic resolution": on = the game's DRS, off = always full resolution (live; hle_d3_drs.c)
     static native int nativeHdTexStart(String romfsDir, String weightsPath, int preset);
     static native void nativeHdTexCancel();
@@ -675,6 +676,8 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
                 if (!"1".equals(atk)) Os.setenv("DM_D3_ATKSPEED", atk, true); else Os.unsetenv("DM_D3_ATKSPEED");
                 String dmg = p.getString("d3_dmg", "1");
                 if (!"1".equals(dmg)) Os.setenv("DM_D3_DMG", dmg, true); else Os.unsetenv("DM_D3_DMG");
+                String dens = p.getString("d3_density", "1");
+                if (!"1".equals(dens)) Os.setenv("DM_D3_DENSITY", dens, true); else Os.unsetenv("DM_D3_DENSITY");
                 int acMask = p.getInt("d3_autocast_mask", 0) & 0x3f;
                 int acMs = p.getInt("d3_autocast_ms", 1000);
                 if (acMask != 0) { Os.setenv("DM_D3_AUTOCAST_MASK", String.valueOf(acMask), true); Os.setenv("DM_D3_AUTOCAST_MS", String.valueOf(acMs), true); }
@@ -1570,6 +1573,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     static final String[] D3_LOOT_KEYS = {"", "ancient", "primal", "noprimal", "noancient"};   // also in d3_cheats (hooks LootRollForAncientLegendary)
     static final String[] D3_MULTS = {"1", "1.25", "1.5", "2", "3"};
     static final String[] D3_DMG_MULTS = {"1", "2", "5", "10", "50", "100", "1000", "10000"};
+    static final String[] D3_DENSITY_VALS = {"1", "1.5", "2", "3", "5"};
     static final int[] D3_AC_MS = {500, 1000, 3000, 7000};
     static final String[] D3_AC_LABELS = {"A", "B", "X", "Y", "R", "ZR"};
     private android.widget.Spinner d3Spinner(LinearLayout box, String[] items, int at) {
@@ -1634,6 +1638,11 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
             for (int i = 1; i < dmgLabels.length; i++) dmgLabels[i] = "×" + D3_DMG_MULTS[i];
             int dmgIdx = Math.max(0, java.util.Arrays.asList(D3_DMG_MULTS).indexOf(p.getString("d3_dmg", "1")));
             android.widget.Spinner dmgS = d3Spinner(box, dmgLabels, dmgIdx);
+            TextView densT = new TextView(this); densT.setText(when(ui, R.string.d3_density, true)); densT.setPadding(0, 16, 0, 0); box.addView(densT);
+            String[] densLabels = {ui.getString(R.string.d3_off), ui.getString(R.string.d3_density_pc), "×2", "×3", "×5"};
+            int densIdx = Math.max(0, java.util.Arrays.asList(D3_DENSITY_VALS).indexOf(p.getString("d3_density", "1")));
+            android.widget.Spinner densS = d3Spinner(box, densLabels, densIdx);
+            note(box, ui.getString(R.string.d3_density_note));
             heading(box, when(ui, R.string.d3_autocast_title, true));
             int acMaskWas = p.getInt("d3_autocast_mask", 0) & 0x3f;
             LinearLayout acRow = new LinearLayout(this); acRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1660,12 +1669,14 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
                     if (!loot.isEmpty()) c.append(c.length() > 0 ? "," : "").append(loot);
                     int acMask = 0; for (int i = 0; i < acC.length; i++) if (acC[i].isChecked()) acMask |= (1 << i);
                     int acMs = D3_AC_MS[picked(acIvG, 9750, D3_AC_MS.length)];
+                    String densVal = D3_DENSITY_VALS[densS.getSelectedItemPosition()];
                     p.edit().putInt("d3_season", s > 0 ? D3_SEASON_FIRST + s - 1 : 0).putString("d3_buffs", b.toString()).putString("d3_cheats", c.toString())
                         .putString("d3_speed", D3_MULTS[moveS.getSelectedItemPosition()]).putString("d3_atkspeed", D3_MULTS[atkS.getSelectedItemPosition()])
                         .putString("d3_dmg", D3_DMG_MULTS[dmgS.getSelectedItemPosition()])
+                        .putString("d3_density", densVal)
                         .putInt("d3_autocast_mask", acMask).putInt("d3_autocast_ms", acMs)
                         .putBoolean("d3_challenge", challengeC.isChecked()).apply();
-                    if (libraryLoaded && started) try { nativeSetAutoCast(acMask, acMs); } catch (UnsatisfiedLinkError ignored) {}
+                    if (libraryLoaded && started) try { nativeSetAutoCast(acMask, acMs); nativeSetDensity(Float.parseFloat(densVal)); } catch (UnsatisfiedLinkError ignored) {}
                 })
                 .setNegativeButton(ui.getString(R.string.d3_cancel), null).show();
         });

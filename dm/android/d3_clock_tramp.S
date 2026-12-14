@@ -100,3 +100,20 @@ d3_damage_tramp:
     ldrb w8, [x0, #0x19a]
     ret
     .size d3_damage_tramp, .-d3_damage_tramp
+
+// [D3] ARM64 trampoline for Monster Density in sActorAddForSpawnItem (main+0x94d8a4).
+// Invoked via `bl <near_stub>` on ordinary (MR_NORMAL) monster packs only; executes replaced
+// `fmul s8, s3, s1`, scales by live `g_d3_density`, caps at 200.0f, and returns to main+0x94d8a8.
+    .globl d3_density_tramp
+    .hidden d3_density_tramp
+    .type d3_density_tramp, %function
+d3_density_tramp:
+    fmul s8, s3, s1
+    adrp x16, g_d3_density
+    ldr s16, [x16, :lo12:g_d3_density]
+    fmul s8, s8, s16
+    movz w17, #0x4348, lsl #16      // 200.0f (IEEE-754)
+    fmov s17, w17
+    fminnm s8, s8, s17
+    ret
+    .size d3_density_tramp, .-d3_density_tramp
