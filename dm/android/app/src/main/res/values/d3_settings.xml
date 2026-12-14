@@ -218,6 +218,8 @@
     <string name="d3_atkspeed">Attack speed</string>
     <string name="d3_zoom" formatted="true">Camera zoom: %1$d %%</string>
     <string name="d3_zoom_note" formatted="false">Moves the camera closer (70–99 %) or farther back (101–140 %) around the hero: same angle, same interface size. 100 % = Switch, ~120 % = PC.</string>
+    <string name="d3_dialog_scale">Dialogue box size</string>
+    <string name="d3_dialog_scale_note">Enlarges NPC conversation and lore popups—including speaker portraits and dialogue text—for easier reading on handheld screens.</string>
     <string name="d3_present">Frame output on its own thread</string>
     <string name="d3_present_auto">Auto</string>
     <string name="d3_present_on">On</string>

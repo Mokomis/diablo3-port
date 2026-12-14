@@ -216,6 +216,8 @@
     <string name="d3_atkspeed">Скорость атаки</string>
     <string name="d3_zoom" formatted="true">Масштаб камеры: %1$d %%</string>
     <string name="d3_zoom_note" formatted="false">Приближает камеру (70–99 %) или отодвигает дальше (101–140 %): угол и размер интерфейса не меняются. 100 % — как на Switch, ~120 % — как на ПК.</string>
+    <string name="d3_dialog_scale">Размер окна диалогов</string>
+    <string name="d3_dialog_scale_note">Увеличивает окна диалогов и свитков знаний вместе с портретом говорящего и размером шрифта для удобного чтения на портативном экране.</string>
     <string name="d3_present">Вывод кадров отдельным потоком</string>
     <string name="d3_present_auto">Авто</string>
     <string name="d3_present_on">Вкл</string>

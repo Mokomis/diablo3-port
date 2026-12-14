@@ -95,6 +95,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     static native void nativeSetD3Zoom(int percent);    // [D3] gear "Camera zoom" 70..140 % (live; hle_d3_zoom.c, issue #31)
     static native void nativeSetAutoCast(int mask, int intervalMs);   // [D3] mods "Auto-cast skills" (live; hle_d3_ui.c)
     static native void nativeSetDensity(float mult);                  // [D3] mods "Monster density" (live; hle_d3_mods.c)
+    static native void nativeSetDialogScale(int percent);             // [D3] gear "Dialogue box size": 100..175 % (live; hle_d3_ui.c)
     static native void nativeSetD3Drs(boolean on);      // [D3] gear "Game dynamic resolution": on = the game's DRS, off = always full resolution (live; hle_d3_drs.c)
     static native int nativeHdTexStart(String romfsDir, String weightsPath, int preset);
     static native void nativeHdTexCancel();
@@ -684,6 +685,8 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
                 if (!"1".equals(dmg)) Os.setenv("DM_D3_DMG", dmg, true); else Os.unsetenv("DM_D3_DMG");
                 String dens = p.getString("d3_density", "1");
                 if (!"1".equals(dens)) Os.setenv("DM_D3_DENSITY", dens, true); else Os.unsetenv("DM_D3_DENSITY");
+                int dlgScale = p.getInt("d3_dialog_scale", 100);
+                if (dlgScale != 100) Os.setenv("DM_D3_DIALOG_SCALE", String.valueOf(dlgScale), true); else Os.unsetenv("DM_D3_DIALOG_SCALE");
                 int acMask = p.getInt("d3_autocast_mask", 0) & 0x3f;
                 int acMs = p.getInt("d3_autocast_ms", 1000);
                 if (acMask != 0) { Os.setenv("DM_D3_AUTOCAST_MASK", String.valueOf(acMask), true); Os.setenv("DM_D3_AUTOCAST_MS", String.valueOf(acMs), true); }
@@ -1407,6 +1410,20 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
                 public void onStopTrackingTouch(android.widget.SeekBar sb) {}
             });
             note(box, ui.getString(R.string.d3_zoom_note));
+            // Conversation / lore dialog box + text size (hle_d3_ui.c DM_D3_DIALOG_SCALE): 100 / 125 / 150 / 175 %, live
+            final int[] dlgStops = {100, 125, 150, 175};
+            final String[] dlgLabels = {"100%", "125%", "150%", "175%"};
+            int dlgCur = p.getInt("d3_dialog_scale", 100), dlgAt = 0;
+            for (int i = 0; i < dlgStops.length; i++) if (dlgStops[i] == dlgCur) dlgAt = i;
+            heading(box, when(ui, R.string.d3_dialog_scale, true));
+            RadioGroup dlgG = radios(box, dlgLabels, 9780, dlgAt, true);
+            dlgG.setOnCheckedChangeListener((g, id) -> {
+                int idx = Math.max(0, Math.min(dlgStops.length - 1, id - 9780));
+                int pct = dlgStops[idx];
+                p.edit().putInt("d3_dialog_scale", pct).apply();
+                if (libraryLoaded && started) try { nativeSetDialogScale(pct); } catch (UnsatisfiedLinkError ignored) {}
+            });
+            note(box, ui.getString(R.string.d3_dialog_scale_note));
             heading(box, when(ui, R.string.d3_fps_limit, true));   // [pace-vote] live: PaceVote.setCap in save
             String[] limLabels = new String[D3_FPS_LIMITS.length]; int limAt = 0;
             for (int i = 0; i < limLabels.length; i++) { limLabels[i] = String.valueOf(D3_FPS_LIMITS[i]); if (D3_FPS_LIMITS[i] == d3FpsLimit()) limAt = i; }
@@ -1521,7 +1538,8 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
                     .putInt("d3_aniso_level", anisoLv).putBoolean("d3_aniso", anisoLv > 0)
                     .putInt("d3_lod_bias", lodTenths).putBoolean("d3_shadows", shadowC.isChecked()).putBoolean("d3_fxaa", fxaaC.isChecked())
                     .putInt("d3_grade", picked(gradeG, 8900, 3))
-                    .putBoolean("d3_drs", drsC.isChecked()).putInt("d3_present", picked(presentG, 9700, 3)).putInt("d3_pad_layout", picked(padLayG, 9800, 2)).apply();
+                    .putBoolean("d3_drs", drsC.isChecked()).putInt("d3_present", picked(presentG, 9700, 3)).putInt("d3_pad_layout", picked(padLayG, 9800, 2))
+                    .putInt("d3_dialog_scale", dlgStops[picked(dlgG, 9780, dlgStops.length)]).apply();
                 PauseMenu.byLetter = picked(padLayG, 9800, 2) == 1;
                 // [pace-vote] the limit applies at once (hle_nvn.c nvn_present_cap_set; the window's vote and display mode follow); only a real
                 // change, so a dm/env DM_PRESENT_MAX_HZ stays until the player picks another limit

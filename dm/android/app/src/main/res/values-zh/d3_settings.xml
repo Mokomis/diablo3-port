@@ -218,6 +218,8 @@
     <string name="d3_atkspeed">攻击速度</string>
     <string name="d3_zoom" formatted="true">镜头缩放：%1$d %%</string>
     <string name="d3_zoom_note" formatted="false">拉近（70–99 %）或拉远（101–140 %）英雄周围镜头：视角不变，界面大小不变。100 % = Switch 原版，约 120 % = PC 版。</string>
+    <string name="d3_dialog_scale">对话弹窗大小</string>
+    <string name="d3_dialog_scale_note">等比例放大 NPC 对话与日志弹窗（包含说话者头像与对话文字字号），方便在掌机屏幕上清晰阅读。</string>
     <string name="d3_present">在独立线程中输出画面</string>
     <string name="d3_present_auto">自动</string>
     <string name="d3_present_on">开</string>

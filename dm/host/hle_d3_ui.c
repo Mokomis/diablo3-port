@@ -100,6 +100,7 @@ enum {
     O_SKL_STEP    = 0x37b5f0,    // void Skills_Step(skills *, 0 left / 1 right): D-pad / stick left-right of UISkills; past the edge pages the category (+0x6c0)
     O_TEXT_HIT    = 0x3a9390,    // int Text_HitChar(textctrl *, const float pt[2] UI units): text index under a point, real glyph metrics (the
                                  //   mouse text-selection path 0x3aa890 uses it); the legend entry under the finger comes from it
+    O_TEXT_REBUILD = 0x3a7a70,   // void UIText::RebuildLayout(textctrl *)
     O_MAPOPEN     = 0x3e79a0,    // UI_MapOpen(const UIID *, player): no console menu -> Console_OpenScreen(8, 0, player, 0) (the big map = waypoint map)
     O_MAPCLOSE    = 0x3e7940,    // UI_MapClose(const UIID *, player): -> 0x166b90(1, 0) close the console menu
     O_WP_FLY      = 0x239f60,    // WaypointMap_ShowFlyout(index) and O_CAP4 0x4caf60 (its condition): what the stick selection 0x238fa0 calls
@@ -111,6 +112,8 @@ enum {
                                  //   +0x44 selected, +0x48 moved, +0x54 overlay mode
     V_WP_ROOT = 0x18624f8, V_WP_WORLD = 0x1862518,   // UIID vars: WaypointMap_main, ...OverlayContainer.WorldMap (acts as its children)
     V_MINIMAP = 0x1861610,       // UIID var: Root.NormalLayer.minimap_dialog_backgroundScreen.minimap_dialog_pve (the HUD minimap)
+    V_CONV_DLG = 0x1861548,      // UIID var: Root.NormalLayer.ConsoleConversationDialog_main.LayoutRoot.conversation_dialog_main
+    V_LORE_DLG = 0x1860628,      // UIID var: Root.NormalLayer.console_lore_player_dlg
     V_LEGEND = 0x185f558, V_LEGEND_DEATH = 0x1861438,   // UIID vars: ConsoleButtonLegend_main...ButtonLegend, deathmenu_console_dialog...ButtonLegend
     V_HC_ROOT = 0x185f0d8, V_HC_TYPES = 0x185f1c0, V_HC_GENDERS = 0x185f110,   // ConsoleHeroCreate_main, HeroTypeRadioButtons, GenderRadioButtons
     V_HC_FLAG1 = 0x18626bc, V_HC_FLAG2 = 0x18627a4,   // 0x351760: last hero type = (flag1 || !flag2) ? 1 : 5
@@ -148,6 +151,7 @@ static const struct { uint32_t off; int n; uint32_t w[NW]; } k_sites[] = {
     {O_GRP_SET,    6, {0xd10143ff, 0xf9000bf7, 0xa90257f6, 0xa9034ff4, 0xa9047bfd, 0x910103fd}},
     {O_SKL_STEP,   6, {0xa9be4ff4, 0xa9017bfd, 0x910043fd, 0xb941f808, 0xaa0003f3, 0x71000d1f}},
     {O_TEXT_HIT,   6, {0xd10343ff, 0xfd002bee, 0x6d0633ed, 0x6d072beb, 0x6d0823e9, 0xa9095ff8}},
+    {O_TEXT_REBUILD, 4, {0xd105c3ff, 0xa9116ffc, 0xa91267fa, 0xa9135ff8}},
     {O_MAPOPEN,    6, {0xa9be4ff4, 0xa9017bfd, 0x910043fd, 0x2a0103e0, 0x2a0103f3, 0x9404e26b}},
     {O_MAPCLOSE,   6, {0xf81e0ff3, 0xa9017bfd, 0x910043fd, 0x2a0103f3, 0x97fd0090, 0x6b13001f}},
     {O_WP_FLY,     6, {0xd10183ff, 0xa9025ff8, 0xa90357f6, 0xa9044ff4, 0xa9057bfd, 0x910143fd}},
@@ -240,6 +244,15 @@ static int rd(uint64_t a, void *out, size_t n) {
 }
 static uint64_t rq(uint64_t a) { uint64_t v = 0; return rd(a, &v, 8) ? v : 0; }
 static int32_t ri(uint64_t a) { int32_t v = 0; return rd(a, &v, 4) ? v : 0; }
+static int wr(uint64_t a, const void *in, size_t n) {
+    uint8_t chk[64];
+    if (a < 0x10000 || a >= (1ull << 48) || n > sizeof chk) return 0;
+    if (dm_guest_heap_readable(a, n) || ((g_fast & 1) && dm_guest_alias_read && dm_guest_alias_read(a, chk, n) > 0) || rd(a, chk, n)) {
+        memcpy((void *)(uintptr_t)a, in, n);
+        return 1;
+    }
+    return 0;
+}
 static int in_image(uint64_t a) { uint64_t b = (uint64_t)(uintptr_t)g_base; return a >= b && a - b < g_size; }
 static uint64_t mo(uint64_t a) { return a - (uint64_t)(uintptr_t)g_base; }
 static uint64_t ma(uint64_t off) { return (uint64_t)(uintptr_t)g_base + off; }
@@ -1387,6 +1400,209 @@ static void d3_autocast_pump(uint64_t *buttons, int paused) {
     }
 }
 
+static _Atomic int g_dlg_scale_pct = 100;
+static _Atomic int g_dlg_scale_inited = 0;
+static _Atomic int g_dlg_scale_dirty = 0;
+void dm_d3_set_dialog_scale(int percent);
+void dm_d3_set_dialog_scale(int percent) {
+    if (percent < 100) percent = 100;
+    if (percent > 175) percent = 175;
+    atomic_store_explicit(&g_dlg_scale_pct, percent, memory_order_relaxed);
+    atomic_store_explicit(&g_dlg_scale_inited, 1, memory_order_release);
+    atomic_store_explicit(&g_dlg_scale_dirty, 1, memory_order_release);
+    LOG("[d3ui] dialog scale -> %d%%", percent);
+}
+static int is_text_ctrl(uint64_t vt) {
+    uint64_t f = rq(vt + 0x88); uint32_t w[16];
+    if (!in_image(f) || !rd(f, w, sizeof w)) return 0;
+    for (int i = 0; i < 16; i++) {
+        if (w[i] == 0x7100943fu) return 1;   // cmp w1, #37 (UIText)
+        if (w[i] == 0xd65f03c0u) break;
+    }
+    return 0;
+}
+typedef struct {
+    uint64_t ctrl, id;
+    float loc[4], clip[4];
+    int is_text, fbase, fcur, fdelta;
+    float applied;
+} dlg_cache_ent;
+static dlg_cache_ent *dlg_cache_find(dlg_cache_ent *cache, int *ncap, int maxn, uint64_t id, uint64_t c, int *is_new) {
+    for (int i = 0; i < *ncap; i++) {
+        if (cache[i].id == id) { *is_new = 0; return &cache[i]; }
+    }
+    if (*ncap >= maxn) return NULL;
+    dlg_cache_ent *e = &cache[(*ncap)++];
+    memset(e, 0, sizeof *e);
+    e->id = id;
+    e->ctrl = c;
+    e->applied = 1.0f;
+    *is_new = 1;
+    return e;
+}
+static void dlg_cache_record(dlg_cache_ent *e, uint64_t c) {
+    e->ctrl = c;
+    e->applied = 1.0f;
+    if (!rd(c + 0xe0, e->loc, sizeof e->loc)) memset(e->loc, 0, sizeof e->loc);
+    if (!rd(c + 0x180, e->clip, sizeof e->clip)) memset(e->clip, 0, sizeof e->clip);
+    uint64_t vt = rq(c);
+    e->is_text = is_text_ctrl(vt);
+    if (e->is_text) {
+        e->fbase = ri(c + 0x3ac);
+        e->fcur = ri(c + 0x3b0);
+        e->fdelta = ri(c + 0x3b8);
+    } else {
+        e->fbase = e->fcur = e->fdelta = 0;
+    }
+}
+static void d3_dialog_scale_pump(uint64_t mgr) {
+    if (!atomic_load_explicit(&g_dlg_scale_inited, memory_order_acquire)) {
+        const char *es = getenv("DM_D3_DIALOG_SCALE");
+        int pct = es && *es ? atoi(es) : 100;
+        if (pct < 100) pct = 100;
+        if (pct > 175) pct = 175;
+        atomic_store_explicit(&g_dlg_scale_pct, pct, memory_order_relaxed);
+        atomic_store_explicit(&g_dlg_scale_inited, 1, memory_order_release);
+        if (pct != 100) LOG("[d3ui] dialog scale startup %d%%", pct);
+    }
+    int pct = atomic_load_explicit(&g_dlg_scale_pct, memory_order_relaxed);
+    float s = (float)pct / 100.0f;
+    static dlg_cache_ent cache[128];
+    static int ncache = 0;
+    static const struct { uint32_t var; const char *name; } targets[2] = {
+        {V_CONV_DLG, "conversation_dialog_main"},
+        {V_LORE_DLG, "console_lore_player_dlg"},
+    };
+    for (int t = 0; t < 2; t++) {
+        uint64_t rid = rq(ma(targets[t].var));
+        uint64_t root = rid ? map_get(mgr, rid) : 0;
+        if (!root) continue;
+        uint64_t rvt = rq(root);
+        if (!in_image(rvt) || rq(rvt + 0xb0) != ma(O_UPDATERECT)) continue;
+        uint64_t q[64]; uint8_t qd[64]; int qh = 0, qt = 0;
+        dlg_cache_ent *ents[64]; int nent = 0;
+        q[qt] = root; qd[qt] = 0; qt++;
+        while (qh < qt && nent < 64) {
+            uint64_t c = q[qh]; uint8_t dep = qd[qh]; qh++;
+            uint64_t vt = rq(c);
+            if (!in_image(vt) || rq(vt + 0xb0) != ma(O_UPDATERECT)) continue;
+            uint64_t cid = rq(c + 0x30);
+            int is_new = 0;
+            dlg_cache_ent *e = dlg_cache_find(cache, &ncache, 128, cid, c, &is_new);
+            if (e) {
+                if (is_new || e->ctrl != c) dlg_cache_record(e, c);
+                ents[nent++] = e;
+            }
+            if (dep < 8 && qt < 64) {
+                uint64_t kv = rq(c + 0x60), kn = rq(c + 0x68);
+                if (kv && kn > 0 && kn <= 256) {
+                    for (uint64_t k = 0; k < kn && qt < 64; k++) {
+                        uint64_t chid = rq(kv + 0x18 * k);
+                        uint64_t chc = chid ? map_get(mgr, chid) : 0;
+                        if (!chc) continue;
+                        int dup = 0;
+                        for (int p = 0; p < qt; p++) if (q[p] == chc) { dup = 1; break; }
+                        if (!dup) { q[qt] = chc; qd[qt] = (uint8_t)(dep + 1); qt++; }
+                    }
+                }
+            }
+        }
+        if (!nent) continue;
+        int need = 0;
+        for (int i = 0; i < nent; i++) {
+            dlg_cache_ent *e = ents[i];
+            if (fabsf(e->applied - s) > 0.005f) { need = 1; break; }
+            if (s > 1.01f && e->loc[2] > 1.0f) {
+                float cur_loc[4];
+                if (rd(e->ctrl + 0xe0, cur_loc, sizeof cur_loc) && fabsf(cur_loc[2] - e->loc[2]) < 0.25f && fabsf(e->loc[2] * s - e->loc[2]) > 0.5f) {
+                    need = 1; break;
+                }
+                if (e->is_text && e->fcur >= 6 && e->fcur <= 96) {
+                    int32_t cur_fc = ri(e->ctrl + 0x3b0);
+                    if (cur_fc == e->fcur && (int32_t)lroundf((float)e->fcur * s) != e->fcur) { need = 1; break; }
+                }
+            }
+        }
+        if (!need) continue;
+        int ntxt = 0;
+        for (int i = 0; i < nent; i++) {
+            dlg_cache_ent *e = ents[i];
+            float nloc[4];
+            if (i == 0) {
+                float px = 0.0f, py = 0.0f;
+                uint64_t pid = rq(e->ctrl + 0x38);
+                uint64_t pc = pid ? map_get(mgr, pid) : 0;
+                if (pc) {
+                    float pabs[2];
+                    if (rd(pc + 0xd0, pabs, sizeof pabs)) { px = pabs[0]; py = pabs[1]; }
+                }
+                float ow = e->loc[2], oh = e->loc[3];
+                float nw = ow * s, nh = oh * s;
+                float cx = px + e->loc[0] + ow * 0.5f;
+                float ax = cx - nw * 0.5f;
+                if (nw <= 928.0f) {
+                    if (ax < 16.0f) ax = 16.0f;
+                    if (ax > 944.0f - nw) ax = 944.0f - nw;
+                } else {
+                    ax = 16.0f;
+                }
+                float cy = py + e->loc[1] + oh * 0.5f;
+                float ay = (cy >= 360.0f) ? (py + e->loc[1] + oh - nh) : (py + e->loc[1]);
+                if (nh <= 688.0f) {
+                    if (ay < 16.0f) ay = 16.0f;
+                    if (ay > 704.0f - nh) ay = 704.0f - nh;
+                } else {
+                    ay = 16.0f;
+                }
+                nloc[0] = ax - px;
+                nloc[1] = ay - py;
+                nloc[2] = nw;
+                nloc[3] = nh;
+                wr(e->ctrl + 0xe0, nloc, sizeof nloc);
+                if (e->clip[2] > 0.0f && e->clip[3] > 0.0f) {
+                    float nclip[4] = {
+                        nloc[0] + (e->clip[0] - e->loc[0]) * s,
+                        nloc[1] + (e->clip[1] - e->loc[1]) * s,
+                        e->clip[2] * s,
+                        e->clip[3] * s
+                    };
+                    wr(e->ctrl + 0x180, nclip, sizeof nclip);
+                }
+            } else {
+                nloc[0] = e->loc[0] * s; nloc[1] = e->loc[1] * s;
+                nloc[2] = e->loc[2] * s; nloc[3] = e->loc[3] * s;
+                wr(e->ctrl + 0xe0, nloc, sizeof nloc);
+                if (e->clip[2] > 0.0f || e->clip[3] > 0.0f) {
+                    float nclip[4] = {e->clip[0] * s, e->clip[1] * s, e->clip[2] * s, e->clip[3] * s};
+                    wr(e->ctrl + 0x180, nclip, sizeof nclip);
+                }
+            }
+            if (e->is_text && ((e->fbase >= 6 && e->fbase <= 96) || (e->fcur >= 6 && e->fcur <= 96))) {
+                if (e->fbase > 0) {
+                    int32_t fb = (int32_t)lroundf((float)e->fbase * s);
+                    wr(e->ctrl + 0x3ac, &fb, sizeof fb);
+                }
+                if (e->fcur > 0) {
+                    int32_t fc = (int32_t)lroundf((float)e->fcur * s);
+                    wr(e->ctrl + 0x3b0, &fc, sizeof fc);
+                }
+                int32_t fd = (int32_t)lroundf((float)e->fdelta * s);
+                wr(e->ctrl + 0x3b8, &fd, sizeof fd);
+                ntxt++;
+            }
+            e->applied = s;
+        }
+        ((void (*)(uint64_t))(g_base + O_UPDATERECT))(root);
+        for (int i = 0; i < nent; i++) {
+            dlg_cache_ent *e = ents[i];
+            if (e->is_text && ((e->fbase >= 6 && e->fbase <= 96) || (e->fcur >= 6 && e->fcur <= 96))) {
+                ((void (*)(uint64_t))(g_base + O_TEXT_REBUILD))(e->ctrl);
+            }
+        }
+        LOG("[d3ui] dialog scale %d%% applied to %s (%d controls, %d text)", pct, targets[t].name, nent, ntxt);
+    }
+}
+
 // ---- per poll (hle_hid.c fill(), after the front end's buttons: the game's main thread, main 0x40810 -> 0x2b4230 -> 0xf84b0 -> 0xf7310).
 void dm_d3_ui_pump(uint64_t *buttons);
 void dm_d3_ui_pump(uint64_t *buttons) {
@@ -1421,6 +1637,9 @@ void dm_d3_ui_pump(uint64_t *buttons) {
     }
     { void dm_d3_icons_poll(uint64_t mgr, int menu_open); dm_d3_icons_poll(mgr, open); }   // [D3] HUD skill slots for the touch buttons (hle_d3_icons.c)
     static unsigned tick, open_polls; static int was_open; ++tick;
+    if (atomic_exchange_explicit(&g_dlg_scale_dirty, 0, memory_order_acquire) || (tick % 10 == 5)) {
+        d3_dialog_scale_pump(mgr);
+    }
     if (open != was_open) {   // a menu session starts / ends: its walk line
         if (was_open) walk_stats("menu closed"); else ws_reset();
         was_open = open; open_polls = 0; g_lw.map = 0; g_cs.n = 0;

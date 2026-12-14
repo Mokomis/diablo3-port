@@ -1013,6 +1013,9 @@ JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeSetAutoCast(JNIEn
 // [D3] Monster density multiplier (hle_d3_mods.c), live
 void dm_d3_set_density(float mult) __attribute__((weak));
 JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeSetDensity(JNIEnv *env, jclass cls, jfloat mult) { (void)env; (void)cls; if (dm_d3_set_density) dm_d3_set_density((float)mult); }
+// [D3] Conversation / lore dialog box + text scale (hle_d3_ui.c), live
+void dm_d3_set_dialog_scale(int percent) __attribute__((weak));
+JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeSetDialogScale(JNIEnv *env, jclass cls, jint percent) { (void)env; (void)cls; if (dm_d3_set_dialog_scale) dm_d3_set_dialog_scale((int)percent); }
 // [D3] On-device 2x AI HD texture pack builder (d3_hdtex.c + d3_hdtex_vk.cpp)
 #include "../host/d3_hdtex.h"
 JNIEXPORT jint JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeHdTexStart(JNIEnv *env, jclass cls, jstring romfs, jstring weights, jint preset) {
