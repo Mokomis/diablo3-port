@@ -374,7 +374,11 @@ public class D3PadView extends View implements FrontMenu.Pad {
     }
 
     // ---------------- output ----------------
-    private static void key(int k, boolean down) { DmActivity.nativePadKey(PAD_DEVICE, k, down); }
+    private void key(int k, boolean down) {
+        Context ctx = getContext();
+        if (ctx instanceof DmActivity && ((DmActivity) ctx).onVirtualPadKey(k, down)) return;
+        DmActivity.nativePadKey(PAD_DEVICE, k, down);
+    }
     private void pulse(final int k) { key(k, true); postDelayed(() -> key(k, false), PULSE_MS); }
 
     private void moveStick(Stick s, float x, float y) {

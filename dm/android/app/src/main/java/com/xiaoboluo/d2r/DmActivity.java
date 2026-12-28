@@ -136,9 +136,36 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     private TextView liveZoomHud;
     private final android.os.Handler liveZoomHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable hideLiveZoomHud = () -> { if (liveZoomHud != null) liveZoomHud.setVisibility(View.GONE); };
-    private boolean zoomL3Held = false, zoomL2KeyHeld = false, zoomL2AxisHeld = false;
-    private boolean zoomModActive() { return zoomL3Held || zoomL2KeyHeld || zoomL2AxisHeld; }
-    private void clearZoomMod() { zoomL3Held = false; zoomL2KeyHeld = false; zoomL2AxisHeld = false; stopZoomRepeat(); }
+    private boolean zoomL3Held = false, zoomL2KeyHeld = false, zoomL2AxisHeld = false, zoomPadL2Held = false, zoomPadL3Held = false;
+    private boolean zoomModActive() { return zoomL3Held || zoomL2KeyHeld || zoomL2AxisHeld || zoomPadL2Held || zoomPadL3Held; }
+    private void clearZoomMod() { zoomL3Held = false; zoomL2KeyHeld = false; zoomL2AxisHeld = false; zoomPadL2Held = false; zoomPadL3Held = false; stopZoomRepeat(); }
+    boolean onVirtualPadKey(int keyCode, boolean down) {
+        if (!D3 || !started || inputDialog != null || (front != null && front.isOpen())) {
+            if (!down) { zoomPadL2Held = false; zoomPadL3Held = false; if (!zoomModActive()) stopZoomRepeat(); }
+            return false;
+        }
+        if (keyCode == KeyEvent.KEYCODE_SHIFT_LEFT) {
+            zoomPadL2Held = down;
+            if (!down && !zoomModActive()) stopZoomRepeat();
+            return false;
+        }
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_THUMBL) {
+            zoomPadL3Held = down;
+            if (!down && !zoomModActive()) stopZoomRepeat();
+            return false;
+        }
+        if (zoomModActive()) {
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                if (down) startZoomRepeat(-1); else stopZoomRepeat();
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                if (down) startZoomRepeat(1); else stopZoomRepeat();
+                return true;
+            }
+        }
+        return false;
+    }
     private int zoomRepeatDir = 0;
     private float pinchStartDist = 0f;
     private int pinchStartZoom = 100;
@@ -1410,6 +1437,15 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
                 public void onStopTrackingTouch(android.widget.SeekBar sb) {}
             });
             note(box, ui.getString(R.string.d3_zoom_note));
+            CheckBox pinchZoomC = new CheckBox(this);
+            pinchZoomC.setText(when(ui, R.string.d3_pinch_zoom, true));
+            pinchZoomC.setChecked(p.getBoolean("d3_pinch_zoom", false));
+            pinchZoomC.setOnCheckedChangeListener((v, on) -> {
+                p.edit().putBoolean("d3_pinch_zoom", on).apply();
+                if (!on) pinchStartDist = 0f;
+            });
+            box.addView(pinchZoomC);
+            note(box, ui.getString(R.string.d3_pinch_zoom_note));
             // Conversation / lore dialog box + text size (hle_d3_ui.c DM_D3_DIALOG_SCALE): 100 / 125 / 150 / 175 %, live
             final int[] dlgStops = {100, 125, 150, 175};
             final String[] dlgLabels = {"100%", "125%", "150%", "175%"};
@@ -1539,6 +1575,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
                     .putInt("d3_lod_bias", lodTenths).putBoolean("d3_shadows", shadowC.isChecked()).putBoolean("d3_fxaa", fxaaC.isChecked())
                     .putInt("d3_grade", picked(gradeG, 8900, 3))
                     .putBoolean("d3_drs", drsC.isChecked()).putInt("d3_present", picked(presentG, 9700, 3)).putInt("d3_pad_layout", picked(padLayG, 9800, 2))
+                    .putBoolean("d3_pinch_zoom", pinchZoomC.isChecked())
                     .putInt("d3_dialog_scale", dlgStops[picked(dlgG, 9780, dlgStops.length)]).apply();
                 PauseMenu.byLetter = picked(padLayG, 9800, 2) == 1;
                 // [pace-vote] the limit applies at once (hle_nvn.c nvn_present_cap_set; the window's vote and display mode follow); only a real
@@ -2086,6 +2123,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     }
 
     private void releaseTouches() {
+        clearZoomMod();
         if (touchOverlay != null) touchOverlay.cancelTouches();
         if (d3Pad != null) d3Pad.releaseAll();   // [D3] nothing stays held while the window is away (dialogs, pause)
         if (started) nativeTouch(0, new int[0], new float[0], new float[0]);
@@ -2108,7 +2146,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     }
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
         if (D3 && started && inputDialog == null && (front == null || !front.isOpen())
-            && (d3Pad == null || !d3Pad.editing())) {
+            && (d3Pad == null || !d3Pad.editing()) && doomPrefs().getBoolean("d3_pinch_zoom", false)) {
             int action = e.getActionMasked();
             if (action == MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount() == 2) {
                 float dx = e.getX(0) - e.getX(1), dy = e.getY(0) - e.getY(1);
